@@ -2,11 +2,11 @@
 
 A local-first voice companion for the Linux desktop (Wayland), written in
 [Blood](https://blood-lang.org/) as an experiment. An animated character lives on screen,
-listens, answers aloud in Spanish, sees the screen when asked, and acts on the desktop
+listens, answers aloud in Spanish or English, sees the screen when asked, and acts on the desktop
 through MCP tools.
 
 > **Status (2026-12-30): inception.** There is no application yet. This repository holds the
-> requirements, the feasibility study and one working spike.
+> requirements, the feasibility study and two working spikes.
 
 ## What it aims to be
 
@@ -32,7 +32,8 @@ First target: Linux x86_64 on Wayland (COSMIC), with an NVIDIA GPU.
 ## Install and usage
 
 Nothing to install yet. To try the voice spike, see
-[spikes/voice/README.md](spikes/voice/README.md).
+[spikes/voice/README.md](spikes/voice/README.md); for the omni model,
+[spikes/omni/README.md](spikes/omni/README.md).
 
 ## Licence
 

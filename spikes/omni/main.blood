@@ -1,0 +1,96 @@
+/// Spike: MiniCPM-o 5.5 (llama.cpp-omni) and sherpa-onnx in one Blood process, tested in Spanish.
+namespace omni
+
+extern service Oh {
+    fn now() -> u64 = "oh_now_us"
+    fn asr_open(dir: std.ffi.CStr) -> u64 = "oh_asr_open"
+    fn asr_feed(h: u64, rate: i32, x: [f32], mut out: [u8]) -> i32 = "oh_asr_feed"
+    fn asr_reset(h: u64) = "oh_asr_reset"
+    fn tts_open(dir: std.ffi.CStr) -> u64 = "oh_tts_open"
+    fn tts_say(h: u64, text: std.ffi.CStr, lang: std.ffi.CStr, sid: i32, mut out: [f32], mut rate: i32) -> i32 = "oh_tts_say"
+    fn to_16k(rate: i32, x: [f32], mut out: [i16]) -> i32 = "oh_to_16k"
+    fn open(llm: std.ffi.CStr, vision: std.ffi.CStr, audio: std.ffi.CStr, tts: std.ffi.CStr, t2w: std.ffi.CStr, n_ctx: i32) -> u64 = "oh_omni_open"
+    fn wav_write(path: std.ffi.CStr, x: [i16]) -> i32 = "oh_wav_write"
+    fn begin(h: u64, voice: std.ffi.CStr, prompt: std.ffi.CStr) -> i32 = "oh_omni_begin"
+    fn end(h: u64) = "oh_omni_end"
+    fn unit(h: u64, seq: i64, pcm: [i16], text_only: i32, mut text: [u8], mut audio: [i16], mut info: [i32]) -> i32 = "oh_omni_unit"
+}
+
+/// Asks one question and prints the reply. Speaks one-second units followed by silence.
+fn ask(h: u64, tts: u64, asr: u64, question: std.ffi.CStr, lang: std.ffi.CStr, text_only: bool) needs { Oh, std.sys.Stdio } {
+    let pcm: Vec<f32> = Vec.filled(1500000, 0.0f32)
+    let units: Vec<i16> = Vec.filled(16000 * 24, 0i16)
+    let text: Vec<u8> = Vec.filled(2048, 0u8)
+    let heard: Vec<u8> = Vec.filled(4096, 0u8)
+    let audio: Vec<i16> = Vec.filled(24000 * 8, 0i16)
+    let info: Vec<i32> = Vec.filled(4, 0i32)
+    let rate: i32 = 0
+    let n = Oh.tts_say(tts, question, lang, 0, mut pcm, mut rate).to_u64()
+    let m = Oh.to_16k(rate, pcm.view_of()[0..n], mut units).to_u64()
+    std.sys.Stdio.eprintln("OIHAR question ms ${m / 16}, text_only ${text_only}")
+    let rc = Oh.begin(h, c"models/reference.wav", c"You are Oihar, a voice assistant. The user speaks Spanish or English. Always answer in the language of the last thing the user said: Spanish of Spain, or English. Use short, clear sentences.")
+    if rc != 0 { std.sys.Stdio.eprintln("OIHAR begin failed ${rc}"); return }
+    Oh.asr_reset(asr)
+    let reply = std.bytes.Bytes.with_capacity(4096)
+    let last: i32 = 0
+    let mode: i32 = if text_only { 1 } else { 0 }
+    for u in 0..24u64 {
+        let k = Oh.unit(h, u.to_i64(), units.view_of()[u * 16000..(u + 1) * 16000], mode, mut text, mut audio, mut info)
+        if k < 0 { std.sys.Stdio.eprintln("OIHAR unit ${u} failed ${k}"); break }
+        let part = std.text.from_utf8_slice(text.view_of()[0..info[2].to_u64()]) ?? "?"
+        std.sys.Stdio.eprintln("OIHAR unit ${u}: ${if info[0] != 0 { "speak" } else { "listen" }} ms ${info[3]} audio ${k} final ${info[1]} [${part}]")
+        if info[0] != 0 { reply.push_str(part) }
+        if k > 0 {
+            let f: Vec<f32> = Vec.with_capacity(k.to_u64())
+            for i in 0..k.to_u64() { f.push(audio[i].to_f32() / 32768.0f32) }
+            last = Oh.asr_feed(asr, 24000, f.view_of(), mut heard)
+        }
+        if info[1] != 0 && u * 16000 > m { break }
+    }
+    std.sys.Stdio.eprintln("OIHAR reply: ${reply.to_str() ?? "?"}")
+    if !text_only {
+        last = Oh.asr_feed(asr, 24000, pcm.view_of()[0..0], mut heard)
+        std.sys.Stdio.eprintln("OIHAR model voice as heard by the recogniser: ${std.text.from_utf8_slice(heard.view_of()[0..last.to_u64()]) ?? "?"}")
+    }
+    Oh.end(h)
+}
+
+/// Synthesises a sentence and transcribes it with automatic language detection.
+fn voice_check(tts: u64, asr: u64, text: std.ffi.CStr, lang: std.ffi.CStr) needs { Oh, std.sys.Stdio } {
+    let pcm: Vec<f32> = Vec.filled(1500000, 0.0f32)
+    let heard: Vec<u8> = Vec.filled(4096, 0u8)
+    let rate: i32 = 0
+    let n = Oh.tts_say(tts, text, lang, 0, mut pcm, mut rate).to_u64()
+    Oh.asr_reset(asr)
+    // One second of silence after the speech flushes the last words.
+    Oh.asr_feed(asr, rate, pcm.view_of()[0..n + rate.to_u64()], mut heard)
+    let k = Oh.asr_feed(asr, rate, pcm.view_of()[0..0], mut heard).to_u64()
+    std.sys.Stdio.eprintln("OIHAR heard: ${std.text.from_utf8_slice(heard.view_of()[0..k]) ?? "?"}")
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { Oh } {
+        let tts = Oh.tts_open(c"models/tts")
+        let asr = Oh.asr_open(c"models/asr")
+        voice_check(tts, asr, c"Mañana a las nueve tengo una reunión con el equipo de sistemas.", c"es")
+        voice_check(tts, asr, c"Tomorrow at nine I have a meeting with the systems team.", c"en")
+        voice_check(tts, asr, c"Open the browser and read me the latest message, please.", c"en")
+        voice_check(tts, asr, c"Haz un commit, sube el branch y lanza el deploy en staging.", c"es")
+        let pcm: Vec<f32> = Vec.filled(1500000, 0.0f32)
+        let voice: Vec<i16> = Vec.filled(16000 * 24, 0i16)
+        let rate: i32 = 0
+        let n = Oh.tts_say(tts, c"Hola, soy tu asistente. Te ayudo con el ordenador, contesto preguntas y hablo de forma tranquila y clara.", c"es", 0, mut pcm, mut rate).to_u64()
+        let w = Oh.to_16k(rate, pcm.view_of()[0..n], mut voice).to_u64()
+        Oh.wav_write(c"models/reference.wav", voice.view_of()[0..w])
+        let t = Oh.now()
+        let h = Oh.open(c"models/omni/MiniCPM-o-5_5-Q4_K_M.gguf", c"models/omni/vision/MiniCPM-o-5_5-vision-F16.gguf", c"models/omni/audio/MiniCPM-o-5_5-audio-F16.gguf", c"models/omni/tts/MiniCPM-o-5_5-tts-F16.gguf", c"models/omni/token2wav-gguf", 4096)
+        if h == 0 { std.sys.Stdio.eprintln("OIHAR open failed"); return }
+        std.sys.Stdio.eprintln("OIHAR loaded in ms ${(Oh.now() - t) / 1000}")
+        for q in [c"Hola. ¿Cuál es la capital de Francia y qué río pasa por ella?", c"Recuérdame en una frase para qué sirve una copia de seguridad.", c"Explícame qué es un contenedor de Docker y en qué se diferencia de una máquina virtual.", c"Haz un commit, sube el branch y lanza el deploy en staging. Repíteme qué te he pedido."] {
+            ask(h, tts, asr, q, c"es", true)
+        }
+        ask(h, tts, asr, c"Hi. What is the capital of France, and which river runs through it?", c"en", true)
+        ask(h, tts, asr, c"Hola. ¿Cuál es la capital de Francia y qué río pasa por ella?", c"es", false)
+        ask(h, tts, asr, c"Hi. What is the capital of France, and which river runs through it?", c"en", false)
+    }
+}

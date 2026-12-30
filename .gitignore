@@ -11,3 +11,5 @@ spikes/*/vendor/
 *.weights
 *.bin
 /spikes/voz
+spikes/*/engine/
+/spikes/omni-spike

@@ -19,11 +19,13 @@ There is no application yet. Do not describe planned parts as existing.
 - Oihar is its own agent. Pando is used only as an MCP tool host. agentd is the channel to
   other agents.
 - Everything in one binary where possible. Weights are never embedded or committed.
+- Spanish and English are both supported, chosen per utterance without a setting.
 - The repository is public.
 
 ## Conventions
 
-- Everything in the repository is in English. The product speaks Spanish first.
+- Everything in the repository is in English. The product speaks Spanish and
+  English, and answers in the language the user just used.
 - Conventional commits. Commit or push only when the owner asks.
 - Public repository: no secrets, client names, private host names or personal paths. Never
   commit voice recordings, voiceprints or screenshots of a real desktop.
@@ -37,6 +39,9 @@ There is no application yet. Do not describe planned parts as existing.
   upgrade only as a separate change.
 - `blood guide` is the reference for the installed version. Do not write Blood from memory.
 - `include_dirs` and `c_flags` cannot point outside the package: vendor system headers.
+- Two C++ engines in one binary must not share symbols: sherpa-onnx uses the old `std::string`
+  ABI and llama.cpp-omni the new one. It links without errors and then aborts at start. Isolate
+  engines as `spikes/omni/isolate-speech.sh` does, and always run the binary after linking.
 - Library order in `libs` matters for static archives.
 - Keep the FFI surface small: opaque `u64` handles, slices in and out, no C++ types.
 - Real-time audio callbacks stay in C and write to a lock-free ring that Blood reads.
@@ -60,6 +65,7 @@ There is no application yet. Do not describe planned parts as existing.
 ## Layout
 
 - `docs/`: brief, feasibility, later `adr/`.
+- `spikes/omni/`: MiniCPM-o (llama.cpp-omni, CUDA) and sherpa-onnx in one Blood process.
 - `spikes/voice/`: Blood + sherpa-onnx + PipeWire in one process. Reference, not product code.
 
 ## Sister projects (read only from here)

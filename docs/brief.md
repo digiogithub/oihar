@@ -11,8 +11,8 @@ screen, acts on the desktop, and runs locally as one Blood binary.
 
 | # | Requirement |
 |---|---|
-| R1 | Speech recognition in Spanish clearly better than PIPS today |
-| R2 | Modern, clearly intelligible Spanish text-to-speech |
+| R1 | Speech recognition in Spanish and English clearly better than PIPS today |
+| R2 | Modern, clearly intelligible text-to-speech in Spanish and English |
 | R3 | Speaker recognition: ignore voices other than the enrolled user |
 | R4 | Character with configurable shape, colour and size, as in PIPS |
 | R5 | Skydive-style use: talk while it sees the screen and drives applications |
@@ -22,12 +22,13 @@ screen, acts on the desktop, and runs locally as one Blood binary.
 | R9 | One binary where possible, no Python at run time |
 | R10 | Written in Blood, as an experiment |
 | R11 | First version for Linux on Wayland |
+| R12 | Speak and understand English as well as Spanish; detect the language per utterance and answer in it |
 
 ## Open decisions
 
 | # | Question | Proposal |
 |---|---|---|
-| Q1 | What if MiniCPM-o does not handle Spanish well enough? | Keep it for vision and reasoning; use the dedicated Spanish speech path of `feasibility.md` |
-| Q2 | Which voice for Spanish output? | Supertonic 3 first; compare by ear with others. Check the weight licence |
+| Q1 | MiniCPM-o speaks Spanish badly and drops some accents. Which part speaks? | MiniCPM-o listens, sees and thinks; Supertonic speaks both languages, after accent correction |
+| Q2 | Which voice for Spanish and English output? | Supertonic 3 first; compare by ear with others. Check the weight licence |
 | Q3 | Overlay: patch Blood's `ui` package or write our own layer-shell host? | Own small host, reusing the PIPS design |
 | Q4 | Licence | MIT, as in PIPS (assumed) |

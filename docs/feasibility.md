@@ -3,8 +3,9 @@
 Date: 2026-12-30. Reference machine: 24-core x86_64, 93 GB RAM, NVIDIA RTX 4000 SFF Ada
 (20 GB), Pop!_OS 24.04 with COSMIC on Wayland.
 
-**Verdict: viable as an experiment.** Blood can host the native parts. The main unknown is how
-MiniCPM-o 5.5 performs in Spanish and in real time on this GPU.
+**Verdict: viable.** MiniCPM-o 5.5 runs inside a Blood binary, faster than real time on this GPU,
+and understands Spanish and English. It should listen, see and think; a separate voice should
+speak, at least in Spanish. Tests with a human at a real microphone are still missing.
 
 ## Measured
 
@@ -21,7 +22,13 @@ PipeWire capture in one Blood process, on CPU:
 | Capture through a virtual sink | first text after 1.9 s, with playback starting about 0.8 s in |
 | Peak memory | 1.2 GB |
 
-Limits of this evidence: three synthetic sentences and one recorded clip, no human at a real
+Both languages were then tried with automatic detection (`spikes/omni`), one voice for both:
+two English sentences and one Spanish sentence came back exact. A Spanish sentence full of
+English terms did not ("Haz un commit, sube el branch..." became "Haz un comit subel branch...
+in staking"), so technical vocabulary needs biasing or correction. The recogniser does not
+report which language it detected: the reply language must come from the text or the model.
+
+Limits of this evidence: a few synthetic sentences and one recorded clip, no human at a real
 microphone. There were small word errors ("Prometeus", "porti"). ONNX Runtime threads used far
 more CPU than expected (98 s of CPU in a 15 s run) and need tuning. The linker warned that one
 ONNX Runtime object requests an executable stack; fix this before any release.
@@ -66,17 +73,42 @@ From the model repository and the engine source:
   `omni_ios_begin_live` (own system prompt), `omni_ios_process_unit` (one second of 16 kHz
   audio, an optional JPEG and text in; text and 24 kHz audio out), `omni_ios_cut_reply`
   (interruption). It suits Blood's FFI.
-- The `TEXT_OUTPUT` flag suggests the model can listen and see while a separate Spanish voice speaks.
+- The `TEXT_OUTPUT` flag suggests the model can listen and see while a separate voice speaks.
 
-To solve or measure:
+### Measured in Spanish and English
 
-1. **Spanish.** The card lists only English and Chinese. This is the main risk.
-2. **Real time with experts in RAM.** Each one-second unit must take under one second. The only
-   published 5.5 figures are for Apple hardware.
-3. **Tool calls.** The C interface hard-codes `fc_mode = false`; it needs a small patch.
-4. **Expert placement.** The C interface exposes GPU layers and the slot bank, not
-   `--n-cpu-moe`; it needs another small patch.
-5. **Static CUDA build** and linking it next to ONNX Runtime in one binary.
+`spikes/omni`, Q4_K_M, synthetic questions, text replies except where noted. Each unit is one
+second of audio, so anything under 1000 ms is faster than real time.
+
+| Layers with experts in RAM | Peak VRAM | Unit median | p95 | Max |
+|---|---|---|---|---|
+| 12 | does not fit | | | |
+| 16 | 18.5 GB | 181 ms | 255 ms | 384 ms |
+| 20 | 16.6 GB | 199-213 ms | 275-281 ms | 323-344 ms |
+| 40 | 8.2 GB | 333 ms | 498 ms | 691 ms |
+
+- **Understanding.** Five questions, two languages, all understood, including "commit, branch,
+  deploy, staging", which the dedicated recogniser got wrong. One run dropped the commit when
+  repeating the request, and others repeated the order instead of describing it.
+- **Reply language.** Correct with a Spanish reference voice. Without one, a Spanish question was
+  once answered in English.
+- **Missing accents.** The model drops some accented vowels in Spanish ("Par s", "r o"). No
+  filter in the engine does this. Temperature 0 without repetition penalty reduced it but did
+  not remove it. A voice would mispronounce those words.
+- **Its own voice.** Its English was transcribed almost exactly; its Spanish was
+  unintelligible to the recogniser, even with a Spanish reference voice.
+
+Not tested: images, interruption, tool calls, noise, several speakers, long sessions.
+
+To solve:
+
+1. Accents: correct the text before speaking, or generate the final reply outside duplex mode.
+2. Tool calls: the C interface hard-codes `fc_mode = false`; it needs a small patch.
+3. Reply pacing: text arrives at a few words per second of audio. For a separate voice, the
+   engine must be fed or driven faster than real time while it answers.
+4. Packaging: the engine builds as static archives (Ada only, 2 min 20 s) and links into one
+   242 MB executable, but the CUDA libraries are still dynamic. sherpa-onnx must be isolated
+   first (`spikes/omni/isolate-speech.sh`), because the engines use different `std::string` ABIs.
 
 ## Proposed architecture
 
@@ -86,15 +118,14 @@ PipeWire capture -> echo cancellation -> voice detection -> speaker gate
           MiniCPM-o 5.5 (llama.cpp-omni, in process) <----------+
                  |  text and tool calls     ^ screen image
                  v                          |
-   Spanish voice (or model voice)     screen capture
+   Spanish / English voice     screen capture
                  |
       agent loop -> safety gate -> MCP: Pando tools, agentd
                  |
       character overlay (layer-shell), settings
 ```
 
-A dedicated recogniser (Nemotron 3.5) stays available for wake phrase, live captions and as the
-fallback if the omni model fails in Spanish.
+A dedicated recogniser (Nemotron 3.5) stays for the wake phrase, live captions and as a fallback.
 
 The cost of one process: a crash in any engine stops everything. A supervisor restart and saved
 state are part of v0.1.
@@ -103,14 +134,15 @@ state are part of v0.1.
 
 | # | Content | Exit test |
 |---|---|---|
-| M0 | llama.cpp-omni built with CUDA, tried with Spanish recordings | Transcript and answers judged; time per one-second unit for several expert placements |
-| M1 | Engine linked in Blood through the C façade | A spoken Spanish question gets an answer from one process |
+| M0 | llama.cpp-omni built with CUDA, tried with Spanish and English recordings | Transcript and answers judged; time per one-second unit for several expert placements |
+| M1 | Engine linked in Blood through the C façade | A spoken question in either language gets an answer in it, from one process |
 | M2 | Echo cancellation, neural voice detection, speaker gate, interruption | Works with loudspeakers and a second speaker in the room |
 | M3 | Character overlay on COSMIC: shape, colour, size | Clicks pass outside the character |
 | M4 | Agent loop, Pando MCP, agentd, safety gate | Open an app and message an agent by voice, with confirmation when needed |
 | M5 | Screen understanding, settings, packaging | v0.1 |
 
-M0 comes first because its result decides the role of MiniCPM-o in the design.
+M0 and the linking half of M1 are done as a spike with synthetic speech; recordings of a real
+voice are pending.
 
 ## Useful ideas from actilo and opensky
 
