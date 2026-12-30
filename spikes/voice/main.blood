@@ -1,0 +1,88 @@
+/// Lab: local TTS -> streaming ASR, speaker embedding and PipeWire capture, all in one binary.
+namespace voz
+
+extern service Oh {
+    fn now() -> u64 = "oh_now_us"
+    fn sleep_ms(ms: u32) = "oh_sleep_ms"
+    fn asr_open(dir: std.ffi.CStr) -> u64 = "oh_asr_open"
+    fn asr_feed(h: u64, rate: i32, x: [f32], mut out: [u8]) -> i32 = "oh_asr_feed"
+    fn asr_reset(h: u64) = "oh_asr_reset"
+    fn tts_open(dir: std.ffi.CStr) -> u64 = "oh_tts_open"
+    fn tts_say(h: u64, text: std.ffi.CStr, sid: i32, mut out: [f32], mut rate: i32) -> i32 = "oh_tts_say"
+    fn spk_open(model: std.ffi.CStr) -> u64 = "oh_spk_open"
+    fn spk_embed(h: u64, rate: i32, x: [f32], mut out: [f32]) -> i32 = "oh_spk_embed"
+    fn cap_start(target: std.ffi.CStr) -> i32 = "oh_cap_start"
+    fn cap_read(mut out: [f32]) -> i32 = "oh_cap_read"
+}
+
+fn cosine(a: [f32], b: [f32]) -> f32 {
+    let dot = 0.0f32
+    let na = 0.0f32
+    let nb = 0.0f32
+    for i in 0..a.len() { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
+    dot / (std.f32.sqrt(na) * std.f32.sqrt(nb))
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { Oh } {
+        let t0 = Oh.now()
+        let tts = Oh.tts_open(c"models/tts")
+        let t1 = Oh.now()
+        let asr = Oh.asr_open(c"models/asr")
+        let t2 = Oh.now()
+        let spk = Oh.spk_open(c"models/speaker.onnx")
+        std.sys.Stdio.eprintln("load ms: tts ${(t1 - t0) / 1000} asr ${(t2 - t1) / 1000} spk ${(Oh.now() - t2) / 1000}")
+        let pcm: Vec<f32> = Vec.filled(1500000, 0.0f32)
+        let text: Vec<u8> = Vec.filled(4096, 0u8)
+        let rate: i32 = 0
+        let s0 = Oh.now()
+        let n = Oh.tts_say(tts, c"Oye Oihar, abre el proyecto de ejemplo y dime si hay alertas de Prometheus en el servidor.", 0, mut pcm, mut rate)
+        let s1 = Oh.now()
+        let len = n.to_u64()
+        std.sys.Stdio.eprintln("tts: ${len} samples at ${rate} Hz, audio ms ${len * 1000 / rate.to_u64()}, took ms ${(s1 - s0) / 1000}")
+        let step = rate.to_u64() / 10
+        let off: u64 = 0
+        let worst: u64 = 0
+        let busy: u64 = 0
+        while off < len {
+            let end = std.num.min(off + step, len)
+            let a = Oh.now()
+            Oh.asr_feed(asr, rate, pcm.view_of()[off..end], mut text)
+            let d = Oh.now() - a
+            busy += d
+            worst = std.num.max(worst, d)
+            off = end
+        }
+        let f = Oh.now()
+        let m = Oh.asr_feed(asr, rate, pcm.view_of()[0..0], mut text)
+        std.sys.Stdio.eprintln("asr: busy ms ${busy / 1000}, worst 100 ms chunk ms ${worst / 1000}, flush ms ${(Oh.now() - f) / 1000}")
+        std.sys.Stdio.eprintln("asr text: ${std.text.from_utf8_slice(text.view_of()[0..m.to_u64()]) ?? "invalid utf8"}")
+        let e0: Vec<f32> = Vec.filled(512, 0.0f32)
+        let e1: Vec<f32> = Vec.filled(512, 0.0f32)
+        let e2: Vec<f32> = Vec.filled(512, 0.0f32)
+        let v = Oh.now()
+        let dim = Oh.spk_embed(spk, rate, pcm.view_of()[0..len], mut e0).to_u64()
+        std.sys.Stdio.eprintln("speaker: dim ${dim}, ms ${(Oh.now() - v) / 1000}")
+        let n1 = Oh.tts_say(tts, c"Mañana tengo una reunión a las nueve y media con el equipo de sistemas.", 0, mut pcm, mut rate).to_u64()
+        Oh.spk_embed(spk, rate, pcm.view_of()[0..n1], mut e1)
+        let n2 = Oh.tts_say(tts, c"Mañana tengo una reunión a las nueve y media con el equipo de sistemas.", 6, mut pcm, mut rate).to_u64()
+        Oh.spk_embed(spk, rate, pcm.view_of()[0..n2], mut e2)
+        std.sys.Stdio.eprintln("cosine same voice ${cosine(e0.view_of()[0..dim], e1.view_of()[0..dim])}, other voice ${cosine(e0.view_of()[0..dim], e2.view_of()[0..dim])}")
+        Oh.asr_reset(asr)
+        std.sys.Stdio.eprintln("capture start: ${Oh.cap_start(c"oihar_lab")}")
+        let got: u64 = 0
+        let last: i32 = 0
+        let peak = 0.0f32
+        let first: u64 = 0
+        let cap0 = Oh.now()
+        for _i in 0..90u64 {
+            Oh.sleep_ms(100)
+            let k = Oh.cap_read(mut pcm).to_u64()
+            got += k
+            for i in 0..k { peak = std.num.max(peak, std.f32.abs(pcm.view_of()[i])) }
+            if k > 0 { last = Oh.asr_feed(asr, 16000, pcm.view_of()[0..k], mut text)
+                if last > 0 && first == 0 { first = (Oh.now() - cap0) / 1000 } }
+        }
+        std.sys.Stdio.eprintln("capture: ${got} samples, peak ${peak}, first text at ms ${first}, text: ${std.text.from_utf8_slice(text.view_of()[0..last.to_u64()]) ?? "invalid utf8"}")
+    }
+}

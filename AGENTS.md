@@ -1,0 +1,72 @@
+# AGENTS.md: Oihar
+
+Rules for AI agents working in this repository.
+
+## Read first
+
+1. `docs/brief.md`: requirements, decisions in force and open decisions.
+2. `docs/feasibility.md`: what is measured, what is only read, risks, milestones.
+
+There is no application yet. Do not describe planned parts as existing.
+
+## Decisions in force (product owner, 2026-12-30)
+
+- Written in Blood. C or C++ only behind FFI: engines, PipeWire, Wayland protocol glue.
+- First target: Linux x86_64 on Wayland (COSMIC). No other platform until v0.1 works.
+- MiniCPM-o 5.5 runs through llama.cpp-omni **inside the Oihar binary**, called from Blood and
+  tuned for that model. Not a server and not a child process.
+- The model is a mixture of experts: it does not need to fit in VRAM. Experts may live in RAM.
+- Oihar is its own agent. Pando is used only as an MCP tool host. agentd is the channel to
+  other agents.
+- Everything in one binary where possible. Weights are never embedded or committed.
+- The repository is public.
+
+## Conventions
+
+- Everything in the repository is in English. The product speaks Spanish first.
+- Conventional commits. Commit or push only when the owner asks.
+- Public repository: no secrets, client names, private host names or personal paths. Never
+  commit voice recordings, voiceprints or screenshots of a real desktop.
+- Keep `README.md`, this file and `docs/` in step with the code.
+- Record each architecture decision in `docs/adr/NNNN-title.md`.
+- In reports, separate what you measured from what a document claims.
+
+## Blood
+
+- Pre-alpha, with breaking changes in most releases. Pin one version (evaluated: 0.0.28) and
+  upgrade only as a separate change.
+- `blood guide` is the reference for the installed version. Do not write Blood from memory.
+- `include_dirs` and `c_flags` cannot point outside the package: vendor system headers.
+- Library order in `libs` matters for static archives.
+- Keep the FFI surface small: opaque `u64` handles, slices in and out, no C++ types.
+- Real-time audio callbacks stay in C and write to a lock-free ring that Blood reads.
+
+## Inference engine
+
+- Vendor llama.cpp-omni pinned to a commit (evaluated: `47bc1885`). Keep local changes as small
+  patches, so upstream can be followed.
+- Call it through a thin C façade modelled on `tools/omni/omni-ios.h`.
+- Do not rewrite tensor kernels in Blood. Tuning means placement, quantisation, threads, batch
+  and cache settings, each justified by a benchmark on the target machine.
+
+## Safety
+
+- Actions that delete, send, publish, pay or run commands need confirmation. Classification is
+  done in code; a model may add a confirmation but never remove one.
+- Voice match is a filter, not authentication: a recording can pass it.
+- Fail closed, and always tell the user why something was ignored.
+- Spawn processes with argument arrays, never through a shell string built by a model.
+
+## Layout
+
+- `docs/`: brief, feasibility, later `adr/`.
+- `spikes/voice/`: Blood + sherpa-onnx + PipeWire in one process. Reference, not product code.
+
+## Sister projects (read only from here)
+
+Ask the owner agent of each project for changes; never edit them from this repository.
+
+- `pando-pal` (PIPS): character forms, speaker gate, agent-mode safety rules.
+- `pando-assistant`: speech research and measurements.
+- `pando`: MCP tool host (`docs/mcp-server.md`, `docs/desktop-controller.md`).
+- `agentd`: mailbox and sessions (`agentd mcp`).

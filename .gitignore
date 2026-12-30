@@ -1,0 +1,13 @@
+/build/
+/dist/
+.blood/
+.b2-link-*/
+models/
+third_party/*/build/
+spikes/*/sherpa/
+spikes/*/vendor/
+*.gguf
+*.onnx
+*.weights
+*.bin
+/spikes/voz
