@@ -29,6 +29,18 @@ First target: Linux x86_64 on Wayland (COSMIC), with an NVIDIA GPU.
 - [docs/feasibility.md](docs/feasibility.md): evidence, risks, architecture and milestones.
 - [AGENTS.md](AGENTS.md): rules for coding agents.
 
+## Website
+
+`site/` holds the project page, published with GitHub Pages at
+<https://digiogithub.github.io/oihar/>. The application screens on it are design previews, not
+captures of a working program. The pages are generated:
+
+```sh
+python3 design/build.py       # templates and drawings to site/*.html
+bun design/shoot.mjs          # screens and social image to design/out (playwright-core, Chrome)
+python3 design/build.py       # again, to convert those captures to WebP (Pillow)
+```
+
 ## Install and usage
 
 Nothing to install yet. To try the voice spike, see

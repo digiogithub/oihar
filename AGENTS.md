@@ -33,6 +33,15 @@ There is no application yet. Do not describe planned parts as existing.
 - Record each architecture decision in `docs/adr/NNNN-title.md`.
 - In reports, separate what you measured from what a document claims.
 
+## Website
+
+- Edit the templates in `design/*.html` and run `python3 design/build.py`. Never edit
+  `site/*.html` by hand. `site/assets/style.css` and `main.js` are edited directly.
+- `design/screens.html` imagines the future application. The page must keep saying that those
+  screens are previews, and every figure must come from `docs/feasibility.md`.
+- No trackers, cookies or third-party requests: `privacy.html` promises it.
+- A push to `main` that touches `site/` publishes it (`.github/workflows/pages.yml`).
+
 ## Blood
 
 - Pre-alpha, with breaking changes in most releases. Pin one version (evaluated: 0.0.28) and

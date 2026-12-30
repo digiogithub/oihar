@@ -13,3 +13,7 @@ spikes/*/vendor/
 /spikes/voz
 spikes/*/engine/
 /spikes/omni-spike
+
+# Site build intermediates
+/design/out/
+node_modules/

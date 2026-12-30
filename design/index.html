@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oihar, a voice companion for your Linux desktop</title>
+<meta name="description" content="Oihar is a voice companion for Linux on Wayland. It understands Spanish and English and runs on your own computer. Open source and in development.">
+<meta name="theme-color" content="#F4F8F1">
+<link rel="canonical" href="https://digiogithub.github.io/oihar/">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Oihar, a voice companion for your Linux desktop">
+<meta property="og:description" content="Call out, and your desktop answers. In Spanish or in English, on your own computer.">
+<meta property="og:url" content="https://digiogithub.github.io/oihar/">
+<meta property="og:image" content="https://digiogithub.github.io/oihar/assets/og.png">
+<meta property="og:image:alt" content="A green fern frond with one eye standing on a ridge in front of pale mountains">
+<meta name="twitter:card" content="summary_large_image">
+<script>document.documentElement.classList.add("js")</script>
+<script src="assets/main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <a class="brand" href="#top" aria-label="Oihar, back to top">{{OIHAR frond mark}}<span>Oihar</span></a>
+  <nav id="menu" aria-label="Main">
+    <a href="#screens">Screens</a><a href="#today">What works</a><a href="#look">Its look</a><a href="#questions">Questions</a>
+  </nav>
+  <a class="btn small" href="https://github.com/digiogithub/oihar">{{ICON github-logo}}GitHub</a>
+  <button class="toggle" aria-label="Menu" aria-expanded="false" aria-controls="menu"><i></i><i></i></button>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="scene">{{LAND}}</div>
+  <button class="call" type="button"><span class="hint">Tap to call out</span></button>
+  <div class="words">
+    <h1>Call out.<br>Your desktop answers.</h1>
+    <p class="sub">Oihar is a voice companion for Linux on Wayland. It understands Spanish and English, and it thinks on your own computer.</p>
+    <a class="btn" href="https://github.com/digiogithub/oihar">Follow the build on GitHub{{ICON arrow-right}}</a>
+    <p class="proof">In development. Hearing, thinking and speaking already run together in one 242 MB program.</p>
+  </div>
+</section>
+
+<section class="screens" id="screens">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2>What living with it will look like</h2>
+      <p>These are design previews. They show where Oihar is going, and none of these screens is built yet.</p>
+    </div>
+    <figure class="wide reveal">
+      <picture><source media="(max-width: 700px)" srcset="assets/screens/perch-phone.webp" width="1080" height="1080"><img src="assets/screens/perch.webp" width="1920" height="1200" loading="lazy" alt="Design preview. Oihar, a green frond with one eye, sits on top of a notes window. Someone asks if the bridge is open on Saturday, and it answers that it opens on Friday and that the walk is on the calendar."></picture>
+      <figcaption><h3>It lives on top of your windows</h3><p>No app to open and no box to type in. Ask from across the room and keep your hands where they are.</p></figcaption>
+    </figure>
+    <div class="pairs">
+      <figure class="reveal">
+        <picture><source media="(max-width: 700px)" srcset="assets/screens/talk-phone.webp" width="1080" height="1080"><img src="assets/screens/talk.webp" width="1920" height="1200" loading="lazy" alt="Design preview. A conversation window. The first question and answer are in Spanish, the next ones in English."></picture>
+        <figcaption><h3>Change language mid conversation</h3><p>Ask in Spanish, follow up in English. Each answer comes back in the language you just used.</p></figcaption>
+      </figure>
+      <figure class="reveal">
+        <picture><source media="(max-width: 700px)" srcset="assets/screens/act-phone.webp" width="1080" height="1080"><img src="assets/screens/act.webp" width="1920" height="1200" loading="lazy" alt="Design preview. Oihar has marked four empty drafts in a mail window and asks the person to say the number 47 before it deletes them."></picture>
+        <figcaption><h3>It asks before it does harm</h3><p>It looks at the window you mean and finds what you asked for. Anything it cannot undo waits until you say a number aloud.</p></figcaption>
+      </figure>
+      <figure class="reveal">
+        <picture><source media="(max-width: 700px)" srcset="assets/screens/agents-phone.webp" width="1080" height="1080"><img src="assets/screens/agents.webp" width="1920" height="1200" loading="lazy" alt="Design preview. Oihar reports that one agent has finished. A list shows three more agents, one of them waiting for an answer."></picture>
+        <figcaption><h3>One voice for all your agents</h3><p>Other agents work in the background. Oihar tells you when one finishes, and carries your answer to the one that is waiting.</p></figcaption>
+      </figure>
+      <figure class="reveal">
+        <picture><source media="(max-width: 700px)" srcset="assets/screens/shape-phone.webp" width="1080" height="1080"><img src="assets/screens/shape.webp" width="1920" height="1200" loading="lazy" alt="Design preview. The settings window, with four shapes, four colours, size, voice and speaking pace. The orange seed is selected."></picture>
+        <figcaption><h3>Yours in shape and in sound</h3><p>Choose its body, its colour, its size and how fast it speaks. Teach it your voice, and it ignores the television.</p></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="tagline" aria-label="The idea">
+  <p class="say">Like an echo, it stays in the landscape until you call. Then it answers, in your own language.</p>
+</section>
+
+<section class="today" id="today">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2>What already works</h2>
+      <p>Measured on a workstation with a 20 GB NVIDIA card, using recorded and synthetic voices. A real person at a real microphone comes next.</p>
+    </div>
+    <dl class="facts">
+      <div class="reveal"><dt>It keeps up with you</dt><dd class="n">0.2 s</dd><dd>to work through each second of what you say, in Spanish or in English.</dd></div>
+      <div class="reveal"><dt>It understands the question</dt><dd class="n">5 of 5</dd><dd>spoken questions understood across both languages, one of them full of programming terms.</dd></div>
+      <div class="reveal"><dt>It can tell who is talking</dt><dd class="n">0.83</dd><dd>is the lowest match for the same voice. A different voice never went above 0.30.</dd></div>
+      <div class="reveal"><dt>It shares your graphics card</dt><dd class="n">8.2 GB</dd><dd>of graphics memory is enough when the model keeps its experts in ordinary memory.</dd></div>
+    </dl>
+    <div class="trade reveal">
+      <div><h3>You decide how much of the card it gets</h3><p>The model is a mixture of experts. Moving more of them to ordinary memory frees the card and makes each answer a little slower. All three settings keep up with live speech.</p></div>
+      <table>
+        <thead><tr><th scope="col">Graphics memory</th><th scope="col">Time for one second of speech</th></tr></thead>
+        <tbody>
+          <tr><td>18.5 GB</td><td><span class="bar" style="--v:.181"></span>181 ms</td></tr>
+          <tr><td>16.6 GB</td><td><span class="bar" style="--v:.213"></span>213 ms</td></tr>
+          <tr><td>8.2 GB</td><td><span class="bar" style="--v:.333"></span>333 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="look" id="look">
+  <div class="wrap">
+    <div class="stage reveal" data-form="frond">
+      <div class="body">{{OIHAR frond}}{{OIHAR seed}}{{OIHAR leaf}}{{OIHAR stone}}</div>
+    </div>
+    <form class="pick reveal">
+      <h2>Choose who answers</h2>
+      <p>Four bodies so far, all from the forest floor. Try them here.</p>
+      <fieldset><legend>Shape</legend><div class="chips">
+        <label><input type="radio" name="form" value="frond" checked><span>Frond</span></label>
+        <label><input type="radio" name="form" value="seed"><span>Seed</span></label>
+        <label><input type="radio" name="form" value="leaf"><span>Leaf</span></label>
+        <label><input type="radio" name="form" value="stone"><span>Stone</span></label></div></fieldset>
+      <fieldset><legend>Colour</legend><div class="dots">
+        <label style="--c:#A9D86E"><input type="radio" name="colour" value="#A9D86E" checked><span>Moss</span></label>
+        <label style="--c:#E58A6B"><input type="radio" name="colour" value="#E58A6B"><span>Clay</span></label>
+        <label style="--c:#F2C14E"><input type="radio" name="colour" value="#F2C14E"><span>Gorse</span></label>
+        <label style="--c:#8CC3E0"><input type="radio" name="colour" value="#8CC3E0"><span>River</span></label></div></fieldset>
+      <label class="size"><span>Size</span><input type="range" min="50" max="100" value="80" name="size"></label>
+    </form>
+  </div>
+</section>
+
+<section class="how" id="how">
+  <div class="wrap">
+    <h2 class="reveal">From your voice to its answer</h2>
+    <p class="lead reveal">All three parts run today. Joining them into one conversation is the work under way.</p>
+    <ol>
+      <li class="reveal">{{ICON ear}}<h3>It listens</h3><p>Your microphone feeds the program directly. It checks that the voice is yours before it pays attention.</p></li>
+      <li class="reveal">{{ICON plant}}<h3>It thinks</h3><p>MiniCPM-o 5.5 hears the sound itself, so tone and language arrive intact. It runs inside Oihar, with no server beside it.</p></li>
+      <li class="reveal">{{ICON waveform}}<h3>It speaks</h3><p>A separate voice, Supertonic 3, reads the answer aloud in clear Spanish or English.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="faq" id="questions">
+  <div class="wrap">
+    <h2 class="reveal">Questions</h2>
+    <div class="list reveal">
+      <details><summary>Can I install it today?</summary><p>Not yet. The speech and reasoning core runs in tests, and you can build those tests from the repository. The character and the screens on this page come later.</p></details>
+      <details><summary>Does my voice leave my computer?</summary><p>No. Hearing, thinking and speaking all run on your machine. If you ask Oihar to use an online service or another agent, that request does go out.</p></details>
+      <details><summary>What hardware will I need?</summary><p>So far it has only been tested with a 20 GB NVIDIA card and 93 GB of ordinary memory. The lightest setting uses 8.2 GB of the card. Smaller machines are untested.</p></details>
+      <details><summary>Which desktops will it support?</summary><p>The first version is for Linux on Wayland, starting with COSMIC. Other systems may follow once that works well.</p></details>
+      <details><summary>Which languages does it speak?</summary><p>Spanish and English. It notices which one you used and answers in the same one.</p></details>
+      <details><summary>Can it act without asking me?</summary><p>Harmless things, yes. Anything that deletes, sends or spends will wait for your confirmation, spoken as a number so that a stray yes cannot trigger it.</p></details>
+      <details><summary>What is it written in?</summary><p>Blood, a young systems language. That makes Oihar an experiment as well as a companion. The heavy engines are C++ libraries linked into the same program.</p></details>
+      <details><summary>What does the name mean?</summary><p>It comes from oihartzun, the Basque word for echo.</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="end">
+  <div class="scene still">{{LAND_END}}</div>
+  <div class="ground"><div class="wrap">
+    <h2>It is still growing</h2>
+    <p>The code, the measurements and the open problems are all public. No sign up, no waiting list.</p>
+    <a class="btn light" href="https://github.com/digiogithub/oihar">Follow the build on GitHub{{ICON arrow-right}}</a>
+    <div class="legal"><span>Oihar, 2026</span>
+      <a href="https://github.com/digiogithub/oihar/blob/main/docs/feasibility.md">Measurements</a>
+      <a href="https://github.com/digiogithub/oihar/blob/main/LICENSE">MIT licence</a>
+      <a href="privacy.html">Privacy</a></div>
+  </div></div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Oihar design previews</title>
+<style>
+@font-face{font-family:Manrope;src:url(../../site/assets/fonts/manrope.woff2);font-weight:200 800}
+@font-face{font-family:"Geist Mono";src:url(../../site/assets/fonts/geist-mono.woff2);font-weight:100 900}
+*{box-sizing:border-box;margin:0}
+body{font:400 16px/24px Manrope;color:#14231B;background:#fff}
+.screen{position:relative;width:1440px;height:900px;overflow:hidden;background:var(--sky);
+  --sky:#F4F8F1;--r0:#DDE9DC;--r1:#C2D7C4;--r2:#9DBFA4;--r3:#7DA98A;--r4:#5B8D6D;--oi:#A9D86E;--ink:#14231B;--line:#D5E0D3;--soft:#EDF4EA;--mute:#4F6357}
+.screen.dusk{--sky:#CFE0DC;--r0:#A9C6C1;--r1:#7FA8A3;--r2:#54837F;--r3:#2F5F5E;--r4:#173B3B}
+.land{position:absolute;inset:0;width:100%;height:100%}
+.r0{fill:var(--r0)}.r1{fill:var(--r1)}.r2{fill:var(--r2)}.r3{fill:var(--r3)}.r4{fill:var(--r4)}
+.stem,.leaflet{fill:var(--oi)}.white{fill:#F6F9F2}.pupil{fill:#14231B}.glint{fill:#fff}.vein{stroke:#14231B;stroke-opacity:.35;stroke-width:4;fill:none}
+.oihar{display:block;overflow:visible}
+.i{width:20px;height:20px;fill:currentColor;flex:none}
+.bar{position:absolute;inset:0 0 auto;height:40px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:14px}
+.bar div{display:flex;gap:16px;align-items:center}
+.win{position:absolute;background:#fff;border-radius:16px;box-shadow:0 0 0 1px rgba(20,35,27,.08),0 24px 64px rgba(20,48,35,.24);overflow:hidden}
+.title{height:48px;display:flex;align-items:center;justify-content:center;position:relative;font-size:14px;font-weight:600;color:var(--mute)}
+.title:after{content:"";position:absolute;right:16px;width:12px;height:12px;background:linear-gradient(45deg,transparent 45%,currentColor 45% 55%,transparent 55%),linear-gradient(-45deg,transparent 45%,currentColor 45% 55%,transparent 55%)}
+.bubble{position:absolute;background:#14231B;color:#F6F9F2;border-radius:24px;padding:16px 24px;font-size:20px;line-height:28px;font-weight:500}
+.bubble.me{background:#fff;color:#14231B;box-shadow:0 0 0 1px rgba(20,35,27,.08),0 8px 24px rgba(20,48,35,.12)}
+.lang{font:500 12px/16px "Geist Mono";color:var(--mute)}
+.ring{position:absolute;border-radius:50%;border:2px solid var(--oi)}
+h2{font-size:30px;line-height:36px;font-weight:600;letter-spacing:-.02em}
+h3{font-size:14px;line-height:20px;font-weight:600;color:var(--mute)}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;font-weight:600;background:#14231B;color:#F6F9F2}
+.btn.q{background:var(--soft);color:#14231B}
+
+#perch,#act{--oi:#6FB544}
+/* 1 perch */
+#perch .notes{left:176px;top:330px;width:760px;height:470px}
+#perch .doc{padding:24px 64px;display:grid;gap:16px;font-size:18px;line-height:28px;color:#2B3C32}
+#perch .doc h2{color:#14231B}
+#perch .oihar{position:absolute;left:640px;top:112px;width:216px}
+#perch .day{left:984px;top:330px;width:320px;height:470px}
+.slot{margin:0 16px 8px;padding:12px 16px;border-radius:8px;background:var(--soft);font-size:14px;line-height:20px}
+.slot b{display:block;font-weight:600}
+.slot.new{background:#DDF1C2}
+
+/* 2 talk */
+#talk .win{left:120px;top:88px;width:1200px;height:744px;display:grid;grid-template-columns:432px 1fr}
+#talk .side{background:#2F5F45;color:#F6F9F2;position:relative;display:flex;flex-direction:column;justify-content:flex-end;padding:40px;overflow:hidden}
+#talk .side .oihar{position:absolute;left:104px;top:176px;width:232px}
+#talk .side p{color:#D3E5D2}
+#talk .log{padding:40px 48px;display:flex;flex-direction:column;gap:24px}
+.turn{max-width:520px;display:grid;gap:4px}
+.turn p{font-size:20px;line-height:28px;font-weight:500}
+.turn.me{align-self:flex-end;background:var(--soft);padding:16px 24px;border-radius:16px}
+.turn.me .lang{text-align:right}
+.live{margin-top:auto;display:flex;align-items:center;gap:16px;padding:12px 16px;border-radius:16px;box-shadow:0 0 0 1px var(--line)}
+.wave{display:flex;align-items:center;gap:4px;height:40px;flex:1}
+.wave i{width:4px;border-radius:2px;background:#2F7D4A}
+
+/* 3 act */
+#act .mail{left:56px;top:104px;width:920px;height:700px;display:grid;grid-template-columns:216px 1fr;grid-template-rows:48px 1fr}
+#act .title{grid-column:1/-1}
+#act nav{padding:16px;background:var(--soft);display:grid;gap:4px;align-content:start;font-weight:600;font-size:14px}
+#act nav span{padding:8px 12px;border-radius:8px;display:flex;justify-content:space-between}
+#act nav .on{background:#fff}
+#act .rows{padding:16px 24px}
+.row{display:grid;grid-template-columns:24px 1fr auto;gap:12px;padding:12px;font-size:14px;line-height:20px;border-radius:8px;align-items:center}
+.row b{font-weight:600}.row em{font-style:normal;color:var(--mute)}
+.box{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1.5px #9DB3A2}
+.row.sel{background:#EFF8E2;margin-bottom:4px}.row.sel .box{background:#2F7D4A;box-shadow:none}
+.look{position:absolute;border:3px solid #2F7D4A;border-radius:16px}
+.ask{left:968px;top:264px;width:416px;padding:32px;overflow:visible}
+.ask .num{font:500 128px/1 "Geist Mono";letter-spacing:-.05em;margin:16px 0;color:#2F7D4A}
+.ask ol{list-style:none;padding:0;margin:24px 0 0;display:grid;gap:12px;font-size:14px;line-height:20px;color:var(--mute)}
+.ask li{display:flex;gap:12px;align-items:center}
+.ask li.now{color:#14231B;font-weight:600}
+#act .oihar{position:absolute;left:1160px;top:78px;width:184px}
+
+/* 4 shape */
+#shape .win{left:160px;top:88px;width:1120px;height:744px;display:grid;grid-template-columns:480px 1fr}
+#shape .stage{background:var(--sky);position:relative;overflow:hidden}
+#shape .stage .oihar{position:absolute;left:104px;top:342px;width:272px}
+#shape .form{padding:40px 48px;display:grid;gap:24px;align-content:start}
+.forms{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
+.forms div{border-radius:16px;background:var(--soft);padding:16px;display:grid;justify-items:center;gap:8px;font-size:14px;font-weight:600;--oi:#6E9C7B}
+.forms .oihar{width:64px}
+.forms .on{box-shadow:0 0 0 2px #14231B;background:#fff;--oi:#E58A6B}
+.dots{display:flex;gap:16px;margin-top:12px}
+.dots i{width:40px;height:40px;border-radius:50%}
+.dots .on{box-shadow:0 0 0 3px #fff,0 0 0 5px #14231B}
+.slide{height:4px;border-radius:2px;background:var(--line);position:relative;margin:20px 0 8px}
+.slide i{position:absolute;top:-10px;width:24px;height:24px;border-radius:50%;background:#14231B}
+.slide:before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:#14231B;border-radius:2px}
+.voice{display:flex;align-items:center;gap:16px;padding:12px 16px;border-radius:16px;background:var(--soft);margin-top:12px}
+.voice .wave{height:32px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+
+/* 5 agents */
+#agents .oihar.big{position:absolute;left:176px;top:494px;width:256px}
+#agents .bubble{left:120px;top:248px;width:448px}
+#agents .list{left:656px;top:136px;width:624px;padding:32px;display:grid;gap:8px}
+.agent{display:grid;grid-template-columns:48px 1fr auto;gap:16px;padding:16px;border-radius:12px;align-items:center}
+.agent.on{background:#EFF8E2}
+.agent .oihar{width:44px}
+.agent b{font-weight:600;font-size:18px;line-height:28px;display:block}
+.agent p{font-size:14px;line-height:20px;color:var(--mute)}
+.state{font-size:14px;font-weight:600;color:var(--mute)}
+.agent.on .state{color:#23613A}
+</style>
+
+<section class="screen" id="perch">{{WALL}}
+  <div class="bar"><div>Thursday 14 May</div><div>{{ICON microphone}} 18:42</div></div>
+  <div class="ring" style="left:612px;top:58px;width:260px;height:260px;opacity:.9"></div>
+  <div class="ring" style="left:562px;top:8px;width:360px;height:360px;opacity:.45"></div>
+  <div class="win notes"><div class="title">Weekend plans</div><div class="doc">
+    <h2>Two days on the ridge</h2>
+    <p>Leave the car by the old sawmill and take the river path up to the hut. Nora brings the stove, I bring the tent.</p>
+    <p>Bread, cheese and the big water bottles. Check whether the upper bridge is open again after the storm.</p>
+    <p>If the weather turns, sleep at the hut and come down by the forest road on Sunday morning.</p></div></div>
+  <div class="win day"><div class="title">Saturday 16 May</div>
+    <div class="slot"><b>Pick up bread</b>08:30</div>
+    <div class="slot new"><b>River path with Nora</b>09:40, added by Oihar</div>
+    <div class="slot"><b>Call from the hut</b>19:15</div></div>
+  {{OIHAR frond}}
+  <div class="bubble me" style="left:248px;top:104px;width:328px">Is the bridge open on Saturday?</div>
+  <div class="bubble" style="left:904px;top:120px;width:392px">It opens on Friday. I put the river path on your calendar for 09:40.</div>
+</section>
+
+<section class="screen dusk" id="talk">{{WALL}}
+  <div class="bar"><div>Thursday 14 May</div><div>{{ICON microphone}} 21:07</div></div>
+  <div class="win"><div class="side">
+      <div class="ring" style="left:56px;top:116px;width:320px;height:320px;opacity:.7"></div>
+      <div class="ring" style="left:-4px;top:56px;width:440px;height:440px;opacity:.4"></div>
+      <div class="ring" style="left:-74px;top:-14px;width:580px;height:580px;opacity:.2"></div>
+      {{OIHAR frond}}<h2>Listening</h2><p>I know this voice. It is yours.</p></div>
+    <div class="log">
+      <div class="turn me"><span class="lang">Español</span><p>¿Qué tengo mañana por la mañana?</p></div>
+      <div class="turn"><span class="lang">Español</span><p>A las 09:30, revisión con Marta. Después tienes libre hasta la una.</p></div>
+      <div class="turn me"><span class="lang">English</span><p>Move it to eleven and tell her why.</p></div>
+      <div class="turn"><span class="lang">English</span><p>Moved to 11:00. I wrote that your train arrives at 10:20. Shall I send it?</p></div>
+      <div class="live">{{ICON microphone}}<div class="wave" data-wave="58"></div><span class="lang">Yes, send it</span></div>
+    </div></div>
+</section>
+
+<section class="screen" id="act">{{WALL}}
+  <div class="bar"><div>Friday 15 May</div><div>{{ICON eye}} {{ICON microphone}} 10:26</div></div>
+  <div class="win mail"><div class="title">Mail</div>
+    <nav><span>Inbox <em style="font-style:normal">6</em></span><span class="on">Drafts <em style="font-style:normal">17</em></span><span>Sent</span><span>Archive</span></nav>
+    <div class="rows">
+      <div class="row"><i class="box"></i><span><b>Quote for the greenhouse roof</b><br><em>Hello Iker, thank you for the visit on</em></span><em>12 May</em></div>
+      <div class="row sel"><i class="box"></i><span><b>No subject</b><br><em>Empty draft</em></span><em>9 May</em></div>
+      <div class="row sel"><i class="box"></i><span><b>No subject</b><br><em>Empty draft</em></span><em>8 May</em></div>
+      <div class="row sel"><i class="box"></i><span><b>Re: Seeds</b><br><em>Empty draft</em></span><em>3 May</em></div>
+      <div class="row sel"><i class="box"></i><span><b>No subject</b><br><em>Empty draft</em></span><em>29 April</em></div>
+      <div class="row"><i class="box"></i><span><b>Notes from the workshop</b><br><em>Three ideas worth keeping from Tuesday</em></span><em>27 April</em></div>
+      <div class="row"><i class="box"></i><span><b>Birthday list</b><br><em>Books, the blue scarf, a proper kettle</em></span><em>21 April</em></div>
+    </div></div>
+  <div class="look" style="left:288px;top:232px;width:672px;height:272px"></div>
+  {{OIHAR frond}}
+  <div class="win ask"><h2>Delete 4 empty drafts?</h2><p style="margin-top:8px;color:var(--mute)">This cannot be undone. To go ahead, say</p>
+    <div class="num">47</div>
+    <ol><li>{{ICON check}} Looked at the Mail window</li><li>{{ICON check}} Found 4 drafts with no text</li><li class="now">{{ICON ear}} Waiting for you to say the number</li></ol></div>
+</section>
+
+<section class="screen dusk" id="shape">{{WALL}}
+  <div class="bar"><div>Friday 15 May</div><div>{{ICON microphone}} 16:58</div></div>
+  <div class="win"><div class="stage" style="--sky:#F4F8F1;--r0:#DDE9DC;--r1:#C2D7C4;--r2:#9DBFA4;--r3:#6E9C7B;--r4:#2F5F45;--oi:#E58A6B">{{WALL}}{{OIHAR seed}}</div>
+    <div class="form"><h2>How I look and sound</h2>
+      <div><h3>Shape</h3><div class="forms"><div>{{OIHAR frond}}Frond</div><div class="on">{{OIHAR seed}}Seed</div><div>{{OIHAR leaf}}Leaf</div><div>{{OIHAR stone}}Stone</div></div></div>
+      <div class="cols"><div><h3>Colour</h3><div class="dots"><i style="background:#A9D86E"></i><i class="on" style="background:#E58A6B"></i><i style="background:#F2C14E"></i><i style="background:#7FB7D6"></i></div></div>
+      <div><h3>Size</h3><div class="slide" style="--v:62%"><i style="left:58%"></i></div></div></div>
+      <div><h3>Voice</h3><div class="voice"><b style="font-weight:600">Clear and calm</b><div class="wave" data-wave="34"></div><span class="lang">ES EN</span></div></div>
+      <div class="cols"><div><h3>Speaking pace</h3><div class="slide" style="--v:44%"><i style="left:40%"></i></div></div>
+      <div><h3>Who I answer</h3><p style="margin-top:8px;font-weight:600;display:flex;gap:8px;align-items:center">{{ICON user-sound}} Only your voice</p></div></div>
+    </div></div>
+</section>
+
+<section class="screen" id="agents">{{WALL}}
+  <div class="bar"><div>Friday 15 May</div><div>{{ICON chats-circle}} {{ICON microphone}} 12:13</div></div>
+  <div class="bubble">The garden site is ready. The tests found one broken link, and it is already fixed.</div>
+  {{OIHAR frond big}}
+  <div class="win list"><h2 style="margin:0 16px 16px">Working for you</h2>
+    <div class="agent on" style="--oi:#2F7D4A">{{OIHAR leaf}}<div><b>Garden site</b><p>Published the new planting calendar</p></div><span class="state">Finished 12:11</span></div>
+    <div class="agent" style="--oi:#C98A1B">{{OIHAR seed}}<div><b>Photo archive</b><p>Sorting 2,318 pictures from the coast</p></div><span class="state">41 minutes left</span></div>
+    <div class="agent" style="--oi:#C7603F">{{OIHAR stone}}<div><b>Accounts</b><p>Asks which folder holds the April receipts</p></div><span class="state">Needs you</span></div>
+    <div class="agent" style="--oi:#3F86AE">{{OIHAR leaf}}<div><b>Translation</b><p>Reading the manual before it starts</p></div><span class="state">Just started</span></div>
+    <div style="margin:16px;display:flex;gap:8px"><span class="btn">{{ICON microphone}} Answer Accounts</span><span class="btn q">Not now</span></div></div>
+</section>
+<script>
+document.querySelectorAll("[data-wave]").forEach(w=>{const n=+w.dataset.wave;for(let k=0;k<n;k++){const b=document.createElement("i");
+b.style.height=Math.max(4,Math.abs(Math.sin(k*.55)*Math.sin(k*.17+1))*36)+"px";w.append(b)}});
+</script>
+</html>
