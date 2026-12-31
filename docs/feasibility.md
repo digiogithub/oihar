@@ -147,7 +147,34 @@ As of 2026-12-31:
 - **M2**: built, and passes with recordings and virtual devices. Its exit test, a person with
   loudspeakers and somebody else in the room, is pending.
 - **M3**: done, except perching on other windows, which was never in its exit test.
-- **M4, M5**: the interface halves are done (conversation, confirmation card, agents, settings).
+- **M4**: built, and its exit test passes with synthetic voices, virtual devices and a stand-in for
+  agentd. Pending: the owner's voice in a room, and a message to a real agent.
+- **M5**: only the settings window exists.
+
+### M4, measured
+
+Synthetic voices for the owner and for a stranger, virtual microphone and speaker with echo, windows
+in a private compositor. `agentd` was replaced by a script that records what it is asked.
+
+| Item | Result |
+|---|---|
+| Model in text mode, 40 / 28 / 20 layers of experts in RAM | 2.3 / 8.0 / 11.6 GB of graphics memory |
+| First whole sentence written, median of five short questions, 40 / 28 / 20 layers | 1.26 / 1.15 / 0.86 s; the first answer after starting takes about 3 s more |
+| First words of an answer | 0.2 to 0.4 s; the voice starts about 1 to 4 s after the phrase is recognised |
+| Open an application by voice | a real window opened, about 4 s after the phrase was recognised |
+| Message an agent by voice | sent only after the owner said the number on the card |
+| Stranger says the right number | rejected (17 % match) |
+| Wrong number, "cancel", another subject, Cancel button, 40 s | nothing was done, in all of them |
+| No voiceprint | refused, and Oihar says why |
+| Instruction hidden in an agent's message | not followed (one message tried) |
+| Hearing the sound too (option) | +0.9 GB of graphics memory; first sentence in 1.7 to 2.1 s |
+| The sound carries facts that the given transcript lacked | 2 of 2 questions right ("fox and dog", "bread, milk and fruit") |
+| Idle CPU | 4.6 % of a core over 20 s |
+
+Seen and not solved: in 2 live runs the first phrase after starting was lost and had to be said again.
+A confirmation misheard as "cinta y cuatro" did nothing, as it should. The model sometimes rewords a message to an agent; the card shows the exact text. Pages opened in
+the browser were tried only with a stand-in. The calculator, a Flatpak, could not start on the isolated
+bus of the test.
 
 ### M2, measured
 

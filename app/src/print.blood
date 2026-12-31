@@ -3,7 +3,7 @@
 /// A voiceprint is biometric data: it stays on this machine, readable by its owner only.
 namespace oihar.print
 
-priv fn home() -> str needs { std.sys.Env } {
+pub fn home() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
     if base.is_empty() { "${std.sys.Env.var("HOME") ?? ""}/.local/share/oihar" } else { "$base/oihar" }
 }

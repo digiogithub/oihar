@@ -40,7 +40,7 @@
     <h1>Call out.<br>Your desktop answers.</h1>
     <p class="sub">Oihar is a voice companion for Linux on Wayland. It understands Spanish and English, and it thinks on your own computer.</p>
     <a class="btn" href="https://github.com/digiogithub/oihar">Follow the build on GitHub<svg class="i" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/></svg></a>
-    <p class="proof">In development. Hearing, thinking and speaking already run together in one 242 MB program.</p>
+    <p class="proof">In development. Hearing, thinking and speaking already run together in one 243 MB program.</p>
   </div>
 </section>
 
@@ -48,7 +48,7 @@
   <div class="wrap">
     <div class="head reveal">
       <h2>What living with it will look like</h2>
-      <p>These are design previews. They show where Oihar is going, and none of these screens is built yet.</p>
+      <p>These are design previews. They show where Oihar is going, and none of them is a capture of the program.</p>
     </div>
     <figure class="wide reveal">
       <picture><source media="(max-width: 700px)" srcset="assets/screens/perch-phone.webp" width="1080" height="1080"><img src="assets/screens/perch.webp" width="1920" height="1200" loading="lazy" alt="Design preview. Oihar, a green frond with one eye, sits on top of a notes window. Someone asks if the bridge is open on Saturday, and it answers that it opens on Friday and that the walk is on the calendar."></picture>
@@ -86,19 +86,19 @@
       <p>Measured on a workstation with a 20 GB NVIDIA card, using recorded and synthetic voices. A real person at a real microphone comes next.</p>
     </div>
     <dl class="facts">
-      <div class="reveal"><dt>It keeps up with you</dt><dd class="n">0.2 s</dd><dd>to work through each second of what you say, in Spanish or in English.</dd></div>
-      <div class="reveal"><dt>It understands the question</dt><dd class="n">5 of 5</dd><dd>spoken questions understood across both languages, one of them full of programming terms.</dd></div>
-      <div class="reveal"><dt>It can tell who is talking</dt><dd class="n">0.83</dd><dd>is the lowest match for the same voice. A different voice never went above 0.30.</dd></div>
-      <div class="reveal"><dt>It shares your graphics card</dt><dd class="n">8.2 GB</dd><dd>of graphics memory is enough when the model keeps its experts in ordinary memory.</dd></div>
+      <div class="reveal"><dt>It answers soon</dt><dd class="n">1.3 s</dd><dd>to have the first sentence of a short answer ready, once it knows what you said.</dd></div>
+      <div class="reveal"><dt>It waits for your word</dt><dd class="n">5 of 5</dd><dd>ways of not confirming were tried, from a wrong number to silence. None let the action through.</dd></div>
+      <div class="reveal"><dt>It can tell who is talking</dt><dd class="n">54 %</dd><dd>is the lowest match for its owner in a quiet room. Recordings of other people never went above 32 %.</dd></div>
+      <div class="reveal"><dt>It shares your graphics card</dt><dd class="n">2.3 GB</dd><dd>of graphics memory is enough when the model keeps its experts in ordinary memory.</dd></div>
     </dl>
     <div class="trade reveal">
-      <div><h3>You decide how much of the card it gets</h3><p>The model is a mixture of experts. Moving more of them to ordinary memory frees the card and makes each answer a little slower. All three settings keep up with live speech.</p></div>
+      <div><h3>You decide how much of the card it gets</h3><p>The model is a mixture of experts. Moving more of them to ordinary memory frees the card and makes each answer a little slower. Each time is the median of five short questions.</p></div>
       <table>
-        <thead><tr><th scope="col">Graphics memory</th><th scope="col">Time for one second of speech</th></tr></thead>
+        <thead><tr><th scope="col">Graphics memory</th><th scope="col">Time to the first sentence</th></tr></thead>
         <tbody>
-          <tr><td>18.5 GB</td><td><span class="bar" style="--v:.181"></span>181 ms</td></tr>
-          <tr><td>16.6 GB</td><td><span class="bar" style="--v:.213"></span>213 ms</td></tr>
-          <tr><td>8.2 GB</td><td><span class="bar" style="--v:.333"></span>333 ms</td></tr>
+          <tr><td>11.6 GB</td><td><span class="bar" style="--v:.215"></span>0.86 s</td></tr>
+          <tr><td>8.0 GB</td><td><span class="bar" style="--v:.288"></span>1.15 s</td></tr>
+          <tr><td>2.3 GB</td><td><span class="bar" style="--v:.315"></span>1.26 s</td></tr>
         </tbody>
       </table>
     </div>
@@ -131,10 +131,10 @@
 <section class="how" id="how">
   <div class="wrap">
     <h2 class="reveal">From your voice to its answer</h2>
-    <p class="lead reveal">All three parts run today. Joining them into one conversation is the work under way.</p>
+    <p class="lead reveal">All three parts already work together in tests. Trying them with people in a real room comes next.</p>
     <ol>
       <li class="reveal"><svg class="i" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,104a8,8,0,0,1-16,0,72,72,0,0,0-144,0c0,26.7,8.53,34.92,17.57,43.64C82.21,156,92,165.41,92,188a36,36,0,0,0,36,36c10.24,0,18.45-4.16,25.83-13.09a8,8,0,1,1,12.34,10.18C155.81,233.64,143,240,128,240a52.06,52.06,0,0,1-52-52c0-15.79-5.68-21.27-13.54-28.84C52.46,149.5,40,137.5,40,104a88,88,0,0,1,176,0Zm-38.13,57.08A8,8,0,0,0,166.93,164,8,8,0,0,1,152,160c0-9.33,4.82-15.76,10.4-23.2,6.37-8.5,13.6-18.13,13.6-32.8a48,48,0,0,0-96,0,8,8,0,0,0,16,0,32,32,0,0,1,64,0c0,9.33-4.82,15.76-10.4,23.2-6.37,8.5-13.6,18.13-13.6,32.8a24,24,0,0,0,44.78,12A8,8,0,0,0,177.87,161.08Z"/></svg><h3>It listens</h3><p>Your microphone feeds the program directly. It checks that the voice is yours before it pays attention.</p></li>
-      <li class="reveal"><svg class="i" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M247.63,47.89a8,8,0,0,0-7.52-7.52c-51.76-3-93.32,12.74-111.18,42.22-11.8,19.49-11.78,43.16-.16,65.74a71.34,71.34,0,0,0-14.17,27L98.33,159c7.82-16.33,7.52-33.35-1-47.49-13.2-21.79-43.67-33.47-81.5-31.25a8,8,0,0,0-7.52,7.52c-2.23,37.83,9.46,68.3,31.25,81.5A45.82,45.82,0,0,0,63.44,176,54.58,54.58,0,0,0,87,170.33l25,25V224a8,8,0,0,0,16,0V194.51a55.61,55.61,0,0,1,12.27-35,73.91,73.91,0,0,0,33.31,8.4,60.9,60.9,0,0,0,31.83-8.86C234.89,141.21,250.67,99.65,247.63,47.89ZM47.81,155.6C32.47,146.31,23.79,124.32,24,96c28.32-.24,50.31,8.47,59.6,23.81,4.85,8,5.64,17.33,2.46,26.94L61.65,122.34a8,8,0,0,0-11.31,11.31l24.41,24.41C65.14,161.24,55.82,160.45,47.81,155.6Zm149.31-10.22c-13.4,8.11-29.15,8.73-45.15,2l53.69-53.7a8,8,0,0,0-11.31-11.31L140.65,136c-6.76-16-6.15-31.76,2-45.15,13.94-23,47-35.82,89.33-34.83C232.94,98.34,220.14,131.44,197.12,145.38Z"/></svg><h3>It thinks</h3><p>MiniCPM-o 5.5 hears the sound itself, so tone and language arrive intact. It runs inside Oihar, with no server beside it.</p></li>
+      <li class="reveal"><svg class="i" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M247.63,47.89a8,8,0,0,0-7.52-7.52c-51.76-3-93.32,12.74-111.18,42.22-11.8,19.49-11.78,43.16-.16,65.74a71.34,71.34,0,0,0-14.17,27L98.33,159c7.82-16.33,7.52-33.35-1-47.49-13.2-21.79-43.67-33.47-81.5-31.25a8,8,0,0,0-7.52,7.52c-2.23,37.83,9.46,68.3,31.25,81.5A45.82,45.82,0,0,0,63.44,176,54.58,54.58,0,0,0,87,170.33l25,25V224a8,8,0,0,0,16,0V194.51a55.61,55.61,0,0,1,12.27-35,73.91,73.91,0,0,0,33.31,8.4,60.9,60.9,0,0,0,31.83-8.86C234.89,141.21,250.67,99.65,247.63,47.89ZM47.81,155.6C32.47,146.31,23.79,124.32,24,96c28.32-.24,50.31,8.47,59.6,23.81,4.85,8,5.64,17.33,2.46,26.94L61.65,122.34a8,8,0,0,0-11.31,11.31l24.41,24.41C65.14,161.24,55.82,160.45,47.81,155.6Zm149.31-10.22c-13.4,8.11-29.15,8.73-45.15,2l53.69-53.7a8,8,0,0,0-11.31-11.31L140.65,136c-6.76-16-6.15-31.76,2-45.15,13.94-23,47-35.82,89.33-34.83C232.94,98.34,220.14,131.44,197.12,145.38Z"/></svg><h3>It thinks</h3><p>MiniCPM-o 5.5 reads what you said, hears your voice too if you let it, and decides whether to answer or to act. It runs inside Oihar, with no server beside it.</p></li>
       <li class="reveal"><svg class="i" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M56,96v64a8,8,0,0,1-16,0V96a8,8,0,0,1,16,0ZM88,24a8,8,0,0,0-8,8V224a8,8,0,0,0,16,0V32A8,8,0,0,0,88,24Zm40,32a8,8,0,0,0-8,8V192a8,8,0,0,0,16,0V64A8,8,0,0,0,128,56Zm40,32a8,8,0,0,0-8,8v64a8,8,0,0,0,16,0V96A8,8,0,0,0,168,88Zm40-16a8,8,0,0,0-8,8v96a8,8,0,0,0,16,0V80A8,8,0,0,0,208,72Z"/></svg><h3>It speaks</h3><p>A separate voice, Supertonic 3, reads the answer aloud in clear Spanish or English.</p></li>
     </ol>
   </div>
@@ -144,12 +144,12 @@
   <div class="wrap">
     <h2 class="reveal">Questions</h2>
     <div class="list reveal">
-      <details><summary>Can I install it today?</summary><p>Not yet. The speech and reasoning core runs in tests, and you can build those tests from the repository. The character and the screens on this page come later.</p></details>
+      <details><summary>Can I install it today?</summary><p>As an early test version, from the releases on GitHub. It needs an NVIDIA card and 22 GB of models that you download apart. The screens on this page are previews of where it is going.</p></details>
       <details><summary>Does my voice leave my computer?</summary><p>No. Hearing, thinking and speaking all run on your machine. If you ask Oihar to use an online service or another agent, that request does go out.</p></details>
-      <details><summary>What hardware will I need?</summary><p>So far it has only been tested with a 20 GB NVIDIA card and 93 GB of ordinary memory. The lightest setting uses 8.2 GB of the card. Smaller machines are untested.</p></details>
+      <details><summary>What hardware will I need?</summary><p>So far it has only been tested with a 20 GB NVIDIA card and 93 GB of ordinary memory. The lightest setting tried uses 2.3 GB of the card. Smaller machines are untested.</p></details>
       <details><summary>Which desktops will it support?</summary><p>The first version is for Linux on Wayland, starting with COSMIC. Other systems may follow once that works well.</p></details>
       <details><summary>Which languages does it speak?</summary><p>Spanish and English. It notices which one you used and answers in the same one.</p></details>
-      <details><summary>Can it act without asking me?</summary><p>Harmless things, yes. Anything that deletes, sends or spends will wait for your confirmation, spoken as a number so that a stray yes cannot trigger it.</p></details>
+      <details><summary>Can it act without asking me?</summary><p>Harmless things, yes. Pressing a button, writing or sending a message waits until you say the number on the screen, so that a stray yes cannot trigger it.</p></details>
       <details><summary>What is it written in?</summary><p>Blood, a young systems language. That makes Oihar an experiment as well as a companion. The heavy engines are C++ libraries linked into the same program.</p></details>
       <details><summary>What does the name mean?</summary><p>It comes from oihartzun, the Basque word for echo.</p></details>
     </div>

@@ -1,16 +1,20 @@
 /// Command line.
 namespace oihar
 
+priv const VERSION: str = "0.1.0-alpha.1"
+
 priv const HELP: str = "Oihar, a voice companion for the desktop. In development.
 
   oihar                 put the creature on the screen
   oihar demo            the same, and play a scripted conversation
   oihar enroll FILE...  learn the owner's voice from WAV recordings
   oihar hear FILE...    say what is understood in WAV recordings, and by whom
+  oihar type            talk by keyboard, one phrase per line of the input
+  oihar version         say which version this is
   oihar shot VIEW FILE  draw a view to a PNG: moods, talk, agents, look, bubble, ask
 "
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
     let verb = if args.len() > 0 { args[0].clone() } else { "" }
     provide { oihar.native.Shell } {
@@ -18,12 +22,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
             let demo = verb == "demo"
             provide { std.tasks.PoolTasks, oihar.engine.Engine } { return oihar.app.run(demo) }
         }
+        if verb == "type" { provide { std.tasks.PoolTasks, oihar.engine.Engine } { return oihar.typed.run() } }
         if (verb == "enroll" || verb == "hear") && args.len() > 1 {
             provide { oihar.engine.Engine } { return oihar.print.files(args.view_of()[1..args.len()], verb == "enroll") }
         }
         if verb == "shot" && args.len() >= 3 {
             let scale = if args.len() > 3 { std.num.parse_f64(args[3]) ?? 1.0 } else { 1.0 }
             return if oihar.shot.draw(args[1], args[2], scale) { 0 } else { 1 }
+        }
+        if verb == "version" || verb == "--version" {
+            let _ = try std.sys.Stdio.write_out("oihar $VERSION\n")
+            return 0
         }
         std.sys.Stdio.eprintln(HELP)
         if verb == "help" || verb == "--help" || verb == "-h" { 0 } else { 2 }

@@ -35,6 +35,7 @@ pub fn parse(text: str, fallback: oihar.model.Lang) -> oihar.model.Settings fail
     if lang == "es" { s.lang = .Es }
     if lang == "en" { s.lang = .En }
     s.listen = doc.get_bool("listen") ?? false
+    s.sound = doc.get_bool("model_hears") ?? false
     s.calm = doc.get_bool("reduced_motion") ?? false
     s.output = doc.get_str("output") ?? ""
     s.x = number(doc, "x") ?? (0.0 - 1.0)
@@ -48,7 +49,7 @@ pub fn write(s: oihar.model.Settings) -> str {
     let cents = (s.size * 100.0 + 0.5).to_i64()
     let size = "${cents / 100}.${cents / 10 % 10}${cents % 10}"
     let look = "shape = \"${form_name(s.form)}\"\ncolour = ${s.colour}\nsize = $size\n"
-    let more = "language = \"$lang\"\nlisten = ${s.listen}\nreduced_motion = ${s.calm}\noutput = ${toml.format_toml_string(s.output)}\n"
+    let more = "language = \"$lang\"\nlisten = ${s.listen}\nmodel_hears = ${s.sound}\nreduced_motion = ${s.calm}\noutput = ${toml.format_toml_string(s.output)}\n"
     "$head$look${more}x = ${s.x.to_i64()}\ny = ${s.y.to_i64()}\n"
 }
 

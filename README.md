@@ -2,13 +2,13 @@
 
 A local-first voice companion for the Linux desktop (Wayland), written in
 [Blood](https://blood-lang.org/) as an experiment. An animated character lives on screen,
-listens, answers aloud in Spanish or English, sees the screen when asked, and acts on the desktop
-through MCP tools.
+listens, answers aloud in Spanish or English, and acts on the desktop through MCP tools. Seeing the
+screen comes next.
 
-> **Status (2026-12-31): it talks, and cannot do anything else yet.** The character, its windows
-> and the spoken conversation work, in Spanish and English. It has been tried with recordings and
-> virtual devices, not yet with a person in a room. Agent tools and screen understanding are not
-> connected.
+> **Status (2026-12-31): it talks and acts, and cannot see images yet.** It converses in Spanish and
+> English, opens applications, reads and operates windows, searches the web and talks to other
+> agents, with confirmation when needed. It has been tried with synthetic voices and virtual
+> devices, not yet with a person in a room.
 
 ## What it aims to be
 
@@ -17,8 +17,9 @@ through MCP tools.
   [opensky](https://github.com/saadkamal/opensky). Neither supports COSMIC on Wayland.
 - **A character like PIPS** ([pando-pal](https://github.com/digiogithub/pando-pal)): speaker
   recognition, and configurable shape, colour, size and voice.
-- **An omni model inside the binary**: MiniCPM-o 5.5 through llama.cpp-omni, linked in and
-  called from Blood. No Python and no separate model server.
+- **The model inside the binary**: MiniCPM-o 5.5 through llama.cpp-omni, linked in and called from
+  Blood. No Python and no separate model server. It reads what a speech recogniser wrote and,
+  if you turn it on, hears you too. Its sight is not used yet.
 - **Its own agent**, specialised for local use. Pando is an MCP *tool host*, not the agent;
   agentd carries messages to other agents.
 - **One binary**, as far as possible. Model weights are separate downloads.
@@ -45,7 +46,21 @@ python3 design/build.py       # again, to convert those captures to WebP (Pillow
 
 ## Install and usage
 
-There are no releases yet. To build it you need Linux on Wayland with the layer shell (tried on
+### Download
+
+The [releases](https://github.com/digiogithub/oihar/releases) are early test versions for Linux x86_64:
+
+```sh
+tar xzf oihar-*-linux-x86_64.tar.gz && cd oihar-*-linux-x86_64 && ./oihar
+```
+
+They need glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39), PipeWire, a processor with AVX2, an
+NVIDIA card (Turing or later) with its driver, and the CUDA 12 runtime libraries (`libcublas.so.12`,
+`libcublasLt.so.12`, `libcudart.so.12`), which are not included. Models are separate: see Voice.
+
+### Build
+
+To build it you need Linux on Wayland with the layer shell (tried on
 COSMIC), a C compiler, the `wayland-client` and `libpipewire-0.3` development files,
 CUDA 12 with `g++-12`, and [Blood](https://blood-lang.org/) 0.0.28:
 
@@ -64,7 +79,7 @@ cd app
 
 ### Voice
 
-Put the models in `~/.local/share/oihar/models` (or `OIHAR_MODELS`), about 23 GB:
+Put the models in `~/.local/share/oihar/models` (or `OIHAR_MODELS`), about 22 GB:
 
 | Path | Content |
 |---|---|
@@ -72,8 +87,7 @@ Put the models in `~/.local/share/oihar/models` (or `OIHAR_MODELS`), about 23 GB
 | `asr-second/` | `sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11` |
 | `tts/` | `sherpa-onnx-supertonic-3-tts-int8-2026-05-11` |
 | `vad.onnx`, `speaker.onnx` | `silero_vad.onnx`, `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` |
-| `reference.wav` | a few seconds of Spanish speech, 16 kHz mono |
-| `omni/` | from `openbmb/MiniCPM-o-5_5-gguf`: `llm.gguf` (Q4_K_M), `vision.gguf`, `audio.gguf`, `tts.gguf`, `MiniCPM-o-5_5-projector-F16.gguf` and `token2wav-gguf/` |
+| `omni/` | from `openbmb/MiniCPM-o-5_5-gguf`: `llm.gguf` (Q4_K_M); `audio.gguf` too if the model should hear you |
 
 ```sh
 ./oihar enroll me-1.wav me-2.wav ...   # learn your voice; without this it answers to anybody
@@ -82,8 +96,27 @@ Put the models in `~/.local/share/oihar/models` (or `OIHAR_MODELS`), about 23 GB
 
 Then turn on "Listen through the microphone" (right click, Look) and start with its name: "Oihar,
 what can you do?". After an answer you have 8 seconds to go on without the name. Talk over it to
-interrupt. It uses about 5.6 GB of graphics memory; `OIHAR_RAM_LAYERS` (40) sets how many layers
+interrupt. It uses about 2.3 GB of graphics memory; `OIHAR_RAM_LAYERS` (40) sets how many layers
 keep their experts in RAM.
+
+By default the model reads the transcript. "Hear your voice, not just read it" (right click, Look)
+also gives it the sound, which helps with tone and misheard words. It takes 0.9 GB more and answers
+about half a second later. Confirmations never depend on the sound.
+
+### What it can do
+
+| Say something like | It needs |
+|---|---|
+| "Open the calculator", "open example.org" | `gtk-launch`, `xdg-open` |
+| "What is in the notes window?", "press Save", "write milk in the list" | [Pando](https://github.com/digiogithub/pando) in the `PATH` |
+| "Will it rain tomorrow?" | Pando; the search goes out to the internet |
+| "What are my agents doing?", "tell the garden agent to stop" | [agentd](https://github.com/digiogithub/agentd) in the `PATH` |
+| "Remember that I take the bus on Fridays", "forget it" | nothing: `~/.local/share/oihar/facts` |
+
+Pressing, writing, sending and forgetting always ask. A card shows exactly what will happen and a
+number: say "go ahead" and the number, or press Cancel. Only the enrolled voice can confirm, so run
+`oihar enroll` first. `./oihar type` holds the same conversation from the keyboard, for development:
+there anybody at the keyboard can confirm.
 
 ### Interface
 
@@ -100,5 +133,5 @@ To try the voice spike, see
 ## Licence
 
 MIT. The embedded font, Manrope, is under the
-[SIL Open Font License](app/native/Manrope-OFL.txt). The word lists in
-`app/native/lexicon.c` are under CC BY-SA 4.0. Third-party engines and model weights keep their own licences.
+[SIL Open Font License](app/native/Manrope-OFL.txt). Third-party engines and model weights keep their own licences;
+releases carry those of the engines in `THIRD-PARTY.txt`.

@@ -1,0 +1,68 @@
+/// A conversation by keyboard, without microphone, voice or window. For development.
+///
+/// It goes through the same mind and the same gate as the voice. Each line of the input is a phrase;
+/// `{n}` stands for the number that the confirmation shows. A line `@phrase.wav words` also gives the
+/// model the sound of that recording.
+namespace oihar.typed
+
+pub fn run() -> u8 needs { oihar.engine.Engine, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let lines = (std.sys.Stdio.read_all_bytes(1_000_000) ?? { return 1 }).to_str() ?? { return 1 }
+    let dir = oihar.print.models()
+    let layers = oihar.app.ram_layers()
+    let at = oihar.hands.Places.find()
+    let desk = oihar.voice.Desk.new()
+    desk.listen.store(true, .Release)
+    for l in lines.lines() { if l.starts_with("@") { desk.sound.store(true, .Release) } }
+    let code: u8 = scope {
+        let mind = fork { oihar.voice.mind(desk, dir, layers, oihar.voice.Mode { think: true, knows: true, speaks: false }, at) }
+        let code = talk(desk, lines.lines())
+        desk.quit.store(true, .Release)
+        let _ = std.tasks.Task.join(move mind)
+        code
+    }
+    oihar.voice.Desk.release(move desk)
+    code
+}
+
+priv fn talk(d: oihar.voice.Desk, lines: Vec<str>) -> u8 needs { oihar.engine.Engine, std.sys.Stdio } {
+    let ready = false
+    let free = false
+    let number = ""
+    let next: u64 = 0
+    let turn: u64 = 0
+    let sent: u64 = 0
+    loop {
+        while d.signals.try_recv() is .Ok(s) {
+            let now = oihar.engine.Engine.now_ms()
+            if s is .Mind { ready: r } {
+                if !r { return 1 }
+                ready = true
+                free = true
+            }
+            if s is .Confirm { ask } { number = ask.number.clone() }
+            if s is .Settled { number = "" }
+            if s is .Mood { mood } { free = mood is .Listening | .Resting }
+            let _ = try std.sys.Stdio.write_out("${if sent == 0 { 0 } else { now - sent }} ms  ${oihar.model.describe(s)}\n")
+        }
+        if ready && free && !d.busy.load(.Acquire) {
+            if next == lines.len() { return 0 }
+            let text = lines[next].replace("{n}", number)
+            next += 1
+            free = false
+            sent = oihar.engine.Engine.now_ms()
+            let _ = try std.sys.Stdio.write_out("\n> $text\n")
+            let sound: Vec<f32> = []
+            if text.starts_with("@") {
+                let end = text.find(" ") ?? text.len()
+                sound = Vec.filled(16000 * 30, 0.0f32)
+                let n = oihar.engine.Engine.wav_read(text[1..end], mut sound)
+                sound.truncate(if n > 0 { n.to_u64() } else { 0 })
+                text = text[end..text.len()].trim().clone()
+            }
+            d.busy.store(true, .Release)
+            turn = d.turn.fetch_add(1, .AcqRel) + 1
+            let _ = d.jobs.try_send(oihar.voice.Job { lang: oihar.words.tongue(text, .Es), text: move text, turn, sound: move sound })
+        }
+        oihar.engine.Engine.rest(5)
+    }
+}

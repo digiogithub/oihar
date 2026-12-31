@@ -1,0 +1,651 @@
+/// Acts: applications, web pages, agentd, the facts to remember and, through Pando, windows and the web.
+///
+/// Every action has two halves. `prepare` finds exactly what would be touched, without touching it,
+/// and `act` does it. What the person confirms is what `prepare` found.
+namespace oihar.hands
+
+/// Pando as an MCP server on a pipe. It starts with the first need, and ends with Oihar.
+priv struct Link { child: mcp.process.Child, client: mcp.client.Client }
+
+pub struct Hands { priv link: Option<Link>, priv at: Places }
+
+/// Where things are. Read from the environment before the tasks start: they may not touch it.
+pub struct Places { pub home: str, pub shares: Vec<str> }
+
+pub fn Places.find() -> Places needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let mine = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    let shares: Vec<str> = [if mine.is_empty() { "$home/.local/share" } else { move mine }, "$home/.local/share/flatpak/exports/share"]
+    let shared = std.sys.Env.var("XDG_DATA_DIRS") ?? ""
+    for d in (if shared.is_empty() { "/usr/local/share:/usr/share" } else { move shared }).split(":") { if d.starts_with("/") { shares.push(d.clone()) } }
+    shares.push("/var/lib/flatpak/exports/share")
+    Places { home: oihar.print.home(), shares: move shares }
+}
+
+pub enum Plan {
+    Launch { id: str, name: str }
+    Page { address: str }
+    Windows
+    Read { window: Window }
+    Press { window: Window, role: str, label: str }
+    Write { window: Window, role: str, label: str, text: str }
+    Search { query: str }
+    Agents
+    Send { to: str, text: str }
+    Inbox
+    Reply { id: str, from: str, text: str }
+    Remember { fact: str }
+    Forget { fact: str }
+}
+
+pub struct Window { pub app: str, pub id: str, pub name: str, pub title: str }
+pub struct App { pub id: str, pub names: Vec<str>, pub shown: str }
+pub struct Element { pub ref: str, pub role: str, pub label: str }
+pub struct Mail { pub id: str, pub from: str, pub text: str }
+
+pub fn Hands.new(at: Places) -> Hands { Hands { link: .None, at: at.clone() } }
+
+/// The longest text that can be confirmed: the card must show all of it.
+pub const LONGEST: u64 = 400
+
+// ---- Applications
+
+/// Reads a desktop entry. None when it is not an application to show.
+pub fn entry(id: str, text: str) -> Option<App> {
+    let a = App { id: id.clone(), names: [], shown: "" }
+    let inside = false
+    let program = false
+    for l in text.lines() {
+        let line = l.trim().clone()
+        if line.starts_with("[") {
+            inside = line == "[Desktop Entry]"
+            continue
+        }
+        if !inside { continue }
+        let at = line.find("=") ?? { continue }
+        let key = line[0..at].trim().clone()
+        let value = line[at + 1..line.len()].trim().clone()
+        if key == "Type" { program = value == "Application" }
+        if (key == "NoDisplay" || key == "Hidden") && value == "true" { return .None }
+        if key == "Name" { a.shown = value.clone() }
+        if key == "Name" || key == "Name[es]" || key == "GenericName" || key == "GenericName[es]" { a.names.push(oihar.acts.plain(value)) }
+    }
+    if program && !a.shown.is_empty() { .Some(move a) } else { .None }
+}
+
+/// How well a name answers to what was said; 0 is exact and 9 is not at all.
+pub fn likeness(name: str, said: str) -> u64 {
+    let s = alike(name, said)
+    if s < 9 { return s }
+    // "The garden agent" is "garden".
+    let core: Vec<str> = []
+    for w in oihar.words.split(said) {
+        let filler = false
+        for f in ["the", "el", "la", "los", "de", "del", "agente", "agent", "ventana", "window", "boton", "button", "campo", "field", "aplicacion", "app", "application", "programa", "program"] { if w == f { filler = true } }
+        if !filler { core.push(w.clone()) }
+    }
+    let rest = std.text.join(core, " ")
+    if rest == said { 9 } else { alike(name, rest) }
+}
+
+priv fn alike(name: str, said: str) -> u64 {
+    if said.is_empty() || name.is_empty() { return 9 }
+    if name == said { return 0 }
+    if name.replace(" ", "") == said.replace(" ", "") { return 1 }
+    let words = oihar.words.split(name)
+    let all = true
+    for w in oihar.words.split(said) { if !words.contains(w) { all = false } }
+    if all { return 2 }
+    let far = oihar.words.distance(name, said)
+    if name.len() > 4 && far == 1 { return 3 }
+    if name.len() > 6 && far == 2 { return 4 }
+    9
+}
+
+/// The one that answers best, when there is only one such.
+priv fn best(scores: Vec<u64>) -> Option<u64> {
+    let low: u64 = 9
+    for s in scores { low = std.num.min(low, s) }
+    if low == 9 { return .None }
+    let hit: Option<u64> = .None
+    for i in 0..scores.len() {
+        if scores[i] != low { continue }
+        if hit is .Some(_) { return .None }
+        hit = .Some(i)
+    }
+    hit
+}
+
+priv fn close_to(scores: Vec<u64>, names: Vec<str>) -> str {
+    let near: Vec<str> = []
+    for i in 0..scores.len() { if scores[i] < 9 && near.len() < 5 && !near.contains(names[i]) { near.push(names[i].clone()) } }
+    std.text.join(near, ", ")
+}
+
+priv fn installed(dirs: Vec<str>) -> Vec<App> needs { std.sys.Fs } {
+    let seen: Set<str> = Set.new()
+    let out: Vec<App> = []
+    for d in dirs {
+        let files = std.sys.Fs.list("$d/applications") ?? { continue }
+        for f in files {
+            if !f.name.ends_with(".desktop") || !seen.insert(f.name.clone()) { continue }
+            let text = std.sys.Fs.read_text("$d/applications/${f.name}") ?? { continue }
+            let id = f.name[0..f.name.len() - 8].clone()
+            if entry(id, text) is .Some(a) { out.push(a.clone()) }
+        }
+    }
+    out
+}
+
+priv fn find_app(name: str, dirs: Vec<str>) -> Result<Plan, str> needs { std.sys.Fs } {
+    let said = oihar.acts.plain(name)
+    let all = installed(dirs)
+    let scores: Vec<u64> = []
+    let names: Vec<str> = []
+    for a in all {
+        let s: u64 = 9
+        // A generic name ("web browser") counts less than the name itself.
+        for i in 0..a.names.len() { s = std.num.min(s, likeness(a.names[i], said)) }
+        scores.push(s)
+        names.push(a.shown.clone())
+    }
+    if best(scores) is .Some(i) { return .Ok(.Launch { id: all[i].id.clone(), name: all[i].shown.clone() }) }
+    let near = close_to(scores, names)
+    .Err(if near.is_empty() { "no installed application has that name." } else { "several applications could be that one: $near. Ask which." })
+}
+
+// ---- Programs
+
+priv fn run(program: str, args: Vec<str>, seconds: u64) -> Result<str, str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, seconds * 1_000_000_000)
+    try { .Ok(std.sys.Process.run(cmd)?.stdout) } catch {
+        std.sys.IoError { kind, .. } => .Err(if kind is .TimedOut { "$program did not answer in time." } else { "$program could not start." }),
+        std.sys.Nonzero { .. } => .Err("$program reported a failure."),
+    }
+}
+
+/// Starts something that lives on after Oihar's question. It gets its own session and none of our
+/// pipes: a program that starts keeps them open, and waiting for them would look like a failure (or
+/// end a browser that had just been started). A launcher that is still running after three seconds is well.
+priv const LAUNCH: str = r#"setsid "$@" </dev/null >/dev/null 2>&1 & p=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 $p 2>/dev/null || { wait $p; exit; }; sleep 0.2; done"#
+
+priv fn launch(program: str, target: str) -> Result<str, str> needs { std.sys.Process } {
+    match run("sh", ["-c", LAUNCH, "sh", program.clone(), target.clone()], 10) { .Ok(o) => .Ok(move o), .Err(_) => .Err("$program reported a failure.") }
+}
+
+// ---- Pando
+
+/// The columns of a table header: "windows[2]{appId,bounds{h,w},id}:" gives appId, h, w, id.
+priv fn columns(head: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let from = head.find("{") ?? { return move out }
+    let b: [u8] = head
+    for i in from + 1..b.len() {
+        let c = b[i]
+        if c == 123u8 { word = "" } else if c == 44u8 || c == 125u8 {
+            if !word.is_empty() { out.push(word.clone()) }
+            word = ""
+        } else if c < 128u8 { word.push_byte(c) }
+    }
+    out
+}
+
+/// The cells of a row, where a cell with commas goes between quotes.
+priv fn cells(row: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = row
+    let at: u64 = 0
+    while at <= b.len() {
+        if at < b.len() && b[at] == 34u8 {
+            let end = at + 1
+            while end < b.len() && b[end] != 34u8 { end += if b[end] == 92u8 { 2 } else { 1 } }
+            let stop = std.num.min(end + 1, b.len())
+            out.push(quoted(row[at..stop]))
+            at = stop + 1
+        } else {
+            let end = row.find_from(",", at) ?? b.len()
+            out.push(row[at..end].clone())
+            at = end + 1
+        }
+    }
+    out
+}
+
+priv fn quoted(text: str) -> str { try { std.json.Cursor.new(text).as_str()? } catch { _ => "" } }
+
+priv fn table(text: str, name: str) -> Vec<Map<str, str>> {
+    let out: Vec<Map<str, str>> = []
+    let cols: Vec<str> = []
+    for l in text.lines() {
+        if l.starts_with("$name[") {
+            cols = columns(l)
+            continue
+        }
+        if !l.starts_with("  ") { cols = [] }
+        if cols.len() == 0 { continue }
+        let c = cells(l.trim())
+        if c.len() != cols.len() { continue }
+        let row: Map<str, str> = Map.new()
+        for i in 0..c.len() { row.insert(cols[i].clone(), c[i].clone()) }
+        out.push(move row)
+    }
+    out
+}
+
+/// Reads the answer of `desktop_apps`.
+pub fn windows(text: str) -> Vec<Window> {
+    let names: Map<str, str> = Map.new()
+    for a in table(text, "apps") { names.insert(a.get("id") ?? "", a.get("name") ?? "") }
+    let out: Vec<Window> = []
+    for w in table(text, "windows") {
+        let app = w.get("appId") ?? ""
+        let title = w.get("title") ?? ""
+        if title.is_empty() { continue }
+        out.push(Window { name: names.get(app) ?? "", app: move app, id: w.get("id") ?? "", title: move title })
+    }
+    out
+}
+
+/// Reads the answer of `desktop_observe`: what can be read or touched, in order.
+pub fn elements(text: str) -> Vec<Element> {
+    let out: Vec<Element> = []
+    for l in text.lines() {
+        if !l.starts_with("tree: ") { continue }
+        for r in quoted(l[6..l.len()].trim()).lines() {
+            let row = r.trim().clone()
+            if !row.starts_with("@") { continue }
+            let a = row.find(" ") ?? { continue }
+            let b = row.find_from(" \"", a) ?? { continue }
+            let end = row.find_from("\"", b + 2) ?? { continue }
+            if end == b + 2 { continue }
+            out.push(Element { ref: row[0..a].clone(), role: row[a + 1..std.num.max(b, a + 1)].trim().clone(), label: row[b + 2..end].clone() })
+        }
+    }
+    out
+}
+
+priv fn connect(home: str) -> Option<Link> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // Its own folder: Pando leaves files where it works.
+    let dir = "$home/pando"
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => { return .None } }
+    let cmd = std.sys.command("pando")
+    for a in ["mcp-server", "--no-http"] { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    let config = mcp.client.Client.Config.new("oihar", "0.1.0")
+    // Pando speaks the version with a handshake. Asking first would cost seconds.
+    config.mode = .Legacy
+    try {
+        let pair = mcp.process.connect(cmd, move config, mcp.process.Config { close_grace: std.time.millis(500) })?
+        .Some(Link { child: move pair.0, client: move pair.1 })
+    } catch { _ => .None }
+}
+
+priv fn drop_link(move link: Link) needs { std.sys.Process } {
+    let Link { child, client } = move link
+    let _ = mcp.process.Child.close(move child, mut client)
+}
+
+/// Starts Pando ahead of need. False when it is not there.
+pub fn Hands.warm(mut h: Hands) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if h.link is .Some(_) { return true }
+    let fresh = connect(h.at.home)
+    let ok = fresh is .Some(_)
+    let old = std.mem.replace(mut h.link, move fresh)
+    if move old is .Some(l) { drop_link(move l) }
+    ok
+}
+
+pub fn Hands.close(move h: Hands) needs { std.sys.Process } {
+    let Hands { link, .. } = move h
+    if move link is .Some(l) { drop_link(move l) }
+}
+
+priv enum Answer { Text { text: str, bad: bool }, Lost, Late }
+
+priv fn Link.ask(mut l: Link, tool: str, args: str, d: oihar.voice.Desk, turn: u64) -> Answer needs { std.sys.Clock, std.sys.Process } {
+    let id = try { l.client.call_tool(tool, .Some(mcp.JsonObject.parse(args)?))? } catch { _ => { return .Lost } }
+    let end = std.sys.Clock.now() + 25_000_000_000
+    while std.sys.Clock.now() < end {
+        if d.quit.load(.Acquire) || d.turn.load(.Acquire) != turn { return .Late }
+        let step = try { l.child.next(mut l.client, .Some(std.time.millis(200)))? } catch { _ => { return .Lost } }
+        match move step {
+            .Timeout => {},
+            .Closed { .. } => { return .Lost },
+            .Event { event } => {
+                match move event {
+                    .Response { call, response } => {
+                        if call != id { continue }
+                        if move response is .CallTool { outcome } {
+                            if move outcome is .Complete { result } {
+                                let text = ""
+                                for c in result.content { if c is .Text { text: t } { text.push(t); text.push("\n") } }
+                                return .Text { text: move text, bad: result.is_error }
+                            }
+                        }
+                        return .Text { text: "the answer has a form that Oihar does not know.", bad: true }
+                    },
+                    .Failed { call, .. } => { if call == id { return .Text { text: "Pando refused the call.", bad: true } } },
+                    _ => {},
+                }
+            },
+        }
+    }
+    .Late
+}
+
+priv fn Hands.pando(mut h: Hands, tool: str, args: Vec<(str, str)>, d: oihar.voice.Desk, turn: u64) -> Result<str, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if !h.warm() { return .Err("Pando, which does this, is not installed or did not start.") }
+    let b = std.bytes.Bytes.new()
+    b.push_byte('{')
+    for i in 0..args.len() {
+        if i > 0 { b.push_byte(',') }
+        std.json.push_str(mut b, args[i].0)
+        b.push_byte(':')
+        std.json.push_str(mut b, args[i].1)
+    }
+    b.push_byte('}')
+    let json = std.text.from_utf8_lossy(b.view_of())
+    let link = std.mem.replace(mut h.link, .None)
+    let .Some(l) = move link else { return .Err("Pando did not start.") }
+    let got = l.ask(tool, json, d, turn)
+    if got is .Lost {
+        drop_link(move l)
+        return .Err("Pando stopped. It is not known whether it was done.")
+    }
+    let gone = std.mem.replace(mut h.link, .Some(move l))
+    if move gone is .Some(x) { drop_link(move x) }
+    match move got {
+        .Text { text, bad } => if bad { .Err(oihar.acts.result(text)) } else { .Ok(move text) },
+        _ => .Err("it was stopped before Pando answered. It is not known whether it was done."),
+    }
+}
+
+priv fn Hands.find_window(mut h: Hands, name: str, d: oihar.voice.Desk, turn: u64) -> Result<Window, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let text = match h.pando("desktop_apps", [], d, turn) { .Ok(t) => t, .Err(e) => { return .Err(e) } }
+    let all = windows(text)
+    let said = oihar.acts.plain(name)
+    let scores: Vec<u64> = []
+    let names: Vec<str> = []
+    for w in all {
+        scores.push(std.num.min(likeness(oihar.acts.plain(w.title), said), likeness(oihar.acts.plain(w.name), said)))
+        names.push(w.title.clone())
+    }
+    if best(scores) is .Some(i) { return .Ok(all[i].clone()) }
+    let near = close_to(scores, names)
+    if !near.is_empty() { return .Err("several windows could be that one: $near. Ask which.") }
+    .Err("no open window has that name. Open windows: ${std.text.join(names, "; ")}.")
+}
+
+priv fn Hands.look(mut h: Hands, w: Window, d: oihar.voice.Desk, turn: u64) -> Result<Vec<Element>, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match h.pando("desktop_observe", [("app_id", w.app.clone()), ("window_id", w.id.clone())], d, turn) {
+        .Ok(t) => .Ok(elements(t)),
+        .Err(e) => .Err(e),
+    }
+}
+
+priv fn takes_text(role: str) -> bool { role.contains("text") || role.contains("entry") || role.contains("search") || role.contains("combo") || role.contains("document") }
+
+priv fn find_element(all: Vec<Element>, name: str, text: bool) -> Result<Element, str> {
+    let said = oihar.acts.plain(name)
+    let some: Vec<Element> = []
+    // A label is text to read: pressing it does nothing.
+    for e in all { if takes_text(e.role) == text && e.role != "label" && e.role != "group" { some.push(e.clone()) } }
+    let scores: Vec<u64> = []
+    let names: Vec<str> = []
+    for e in some {
+        scores.push(likeness(oihar.acts.plain(e.label), said))
+        names.push(e.label.clone())
+    }
+    if best(scores) is .Some(i) { return .Ok(some[i].clone()) }
+    let near = close_to(scores, names)
+    .Err(if near.is_empty() { "that window has nothing with that name." } else { "several things could be that one: $near. Ask which." })
+}
+
+/// The same thing in the window as it is now. A screen can change while the person confirms.
+priv fn Hands.again(mut h: Hands, w: Window, role: str, label: str, d: oihar.voice.Desk, turn: u64) -> Result<str, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let all = match h.look(w, d, turn) { .Ok(v) => v, .Err(e) => { return .Err(e) } }
+    let hit: Option<str> = .None
+    for e in all {
+        if e.role != role || e.label != label { continue }
+        if hit is .Some(_) { return .Err("the window has two of those now.") }
+        hit = .Some(e.ref.clone())
+    }
+    if hit is .Some(r) { .Ok(r.clone()) } else { .Err("the window changed and it is not there any more.") }
+}
+
+// ---- agentd
+
+/// The agent that answers to a name: "claude@garden" is "garden".
+pub fn find_agent(all: Vec<oihar.model.Agent>, name: str) -> Result<str, str> {
+    let said = oihar.acts.plain(name)
+    let scores: Vec<u64> = []
+    let names: Vec<str> = []
+    for a in all {
+        let short = after_at(a.name)
+        scores.push(std.num.min(likeness(oihar.acts.plain(short), said), likeness(oihar.acts.plain(a.name), said)))
+        names.push(a.name.clone())
+    }
+    if best(scores) is .Some(i) { return .Ok(all[i].name.clone()) }
+    let near = close_to(scores, names)
+    if near.is_empty() {
+        // Recognisers do not know these names: "brik" is heard as "abri". The person confirms the match.
+        for i in 0..all.len() {
+            let far = oihar.words.distance(oihar.acts.plain(after_at(all[i].name)), said)
+            if said.len() >= 4 && far <= (if said.len() >= 7 { 3 } else { 2 }) { scores[i] = far }
+        }
+        if best(scores) is .Some(i) { return .Ok(all[i].name.clone()) }
+        near = close_to(scores, names)
+    }
+    if !near.is_empty() { return .Err("several agents could be that one: $near. Ask which.") }
+    .Err("no agent has that name. Agents: ${std.text.join(names, ", ")}.")
+}
+
+priv fn crew() -> Result<Vec<oihar.model.Agent>, str> needs { std.sys.Process } {
+    if oihar.agents.list() is .Some(l) { .Ok(l.clone()) } else { .Err("agentd is not installed or does not answer.") }
+}
+
+/// The names of the agents, only with the characters that a name needs.
+pub fn crew_names() -> str needs { std.sys.Process } {
+    let out: Vec<str> = []
+    if oihar.agents.list() is .Some(all) {
+        for a in all {
+            let name = after_at(a.name)
+            let b: [u8] = name
+            let clean = name.len() > 0 && name.len() < 40
+            for c in b { if !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == 45u8 || c == 95u8) { clean = false } }
+            if clean && out.len() < 30 { out.push(move name) }
+        }
+    }
+    std.text.join(out, ", ")
+}
+
+/// Reads `agentd inbox --json`.
+pub fn mails(json: str) -> Vec<Mail> fails { std.json.Bad } {
+    let out: Vec<Mail> = []
+    if json.trim().is_empty() || json.trim() == "null" { return move out }
+    let bytes: [u8] = json
+    let c = std.json.Cursor.new(bytes)
+    while c.next_elem()? is .Some(m) {
+        out.push(Mail { id: "${m.u64_or("id", 0)?}", from: m.str_or("sender", "")?, text: m.str_or("body", "")? })
+    }
+    out
+}
+
+priv fn inbox() -> Result<Vec<Mail>, str> needs { std.sys.Process } {
+    match run("agentd", ["inbox", "--json", "--no-autostart"], 5) {
+        .Ok(t) => try { .Ok(mails(t)?) } catch { _ => .Err("agentd gave an answer that Oihar does not understand.") },
+        .Err(e) => .Err(e),
+    }
+}
+
+// ---- Facts
+
+priv fn Hands.facts_file(h: Hands) -> str { "${h.at.home}/facts" }
+
+pub fn Hands.facts(h: Hands) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for l in (std.sys.Fs.read_text(h.facts_file()) ?? "").lines() { if !l.trim().is_empty() { out.push(l.trim().clone()) } }
+    out
+}
+
+priv fn Hands.keep(h: Hands, facts: Vec<str>) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(h.at.home)?
+        oihar.engine.Engine.private(h.at.home, true)
+        std.sys.Fs.write_atomic(h.facts_file(), "${std.text.join(facts, "\n")}\n")?
+        oihar.engine.Engine.private(h.facts_file(), false)
+        true
+    } catch { _ => false }
+}
+
+// ---- The two halves
+
+priv fn one_line(text: str) -> str { text.replace("\r", " ").replace("\n", " ").trim().clone() }
+
+pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn: u64) -> Result<Plan, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    for a in c.args { if a.1.len() > LONGEST { return .Err("the text is too long to be confirmed by voice.") } }
+    let n = c.name
+    if n == "open_app" { return find_app(c.arg("name"), h.at.shares) }
+    if n == "open_page" {
+        let to = c.arg("address")
+        if oihar.acts.site(to) is .None { return .Err("that is not the address of a web page.") }
+        let low = to.lower()
+        return .Ok(.Page { address: if low.starts_with("http://") || low.starts_with("https://") { move to } else { "https://$to" } })
+    }
+    if n == "list_windows" { return .Ok(.Windows) }
+    if n == "search_web" { return .Ok(.Search { query: one_line(c.arg("query")) }) }
+    if n == "list_agents" { return .Ok(.Agents) }
+    if n == "read_messages" { return .Ok(.Inbox) }
+    if n == "remember" { return .Ok(.Remember { fact: one_line(c.arg("fact")) }) }
+    if n == "message_agent" {
+        let all = match crew() { .Ok(l) => l, .Err(e) => { return .Err(e) } }
+        return match find_agent(all, c.arg("agent")) { .Ok(to) => .Ok(.Send { to, text: c.arg("message") }), .Err(e) => .Err(e) }
+    }
+    if n == "answer_message" {
+        let all = match inbox() { .Ok(l) => l, .Err(e) => { return .Err(e) } }
+        for m in all { if m.id == c.arg("number").trim() { return .Ok(.Reply { id: m.id.clone(), from: m.from.clone(), text: c.arg("answer") }) } }
+        return .Err("no message has that number.")
+    }
+    if n == "forget" {
+        let all = h.facts()
+        let scores: Vec<u64> = []
+        for f in all { scores.push(likeness(oihar.acts.plain(f), oihar.acts.plain(c.arg("fact")))) }
+        return if best(scores) is .Some(i) { .Ok(.Forget { fact: all[i].clone() }) } else { .Err("no saved fact is that one.") }
+    }
+    if n == "read_window" || n == "press" || n == "write_text" {
+        let w = match h.find_window(c.arg("window"), d, turn) { .Ok(w) => w, .Err(e) => { return .Err(e) } }
+        if n == "read_window" { return .Ok(.Read { window: move w }) }
+        let all = match h.look(w, d, turn) { .Ok(v) => v, .Err(e) => { return .Err(e) } }
+        let writes = n == "write_text"
+        let e = match find_element(all, c.arg(if writes { "field" } else { "control" }), writes) { .Ok(e) => e, .Err(e) => { return .Err(e) } }
+        return .Ok(if writes { .Write { window: move w, role: e.role.clone(), label: e.label.clone(), text: c.arg("text") } } else { .Press { window: move w, role: e.role.clone(), label: e.label.clone() } })
+    }
+    .Err("Oihar has no such function.")
+}
+
+/// What the card says: the question, and the whole content of the action.
+pub fn describe(p: Plan, l: oihar.model.Lang) -> (str, str) {
+    match p {
+        .Send { to, text } => (oihar.model.say(l, "¿Se lo mando?", "Shall I send it?"), "$to: $text"),
+        .Reply { from, text, .. } => (oihar.model.say(l, "¿Le contesto?", "Shall I answer?"), "$from: $text"),
+        .Press { window, label, .. } => (oihar.model.say(l, "¿Lo pulso?", "Shall I press it?"), "«$label» · ${window.title}"),
+        .Write { window, label, text, .. } => (oihar.model.say(l, "¿Lo escribo?", "Shall I write it?"), "$text · «$label» · ${window.title}"),
+        .Page { address } => (oihar.model.say(l, "¿Abro esta página?", "Shall I open this page?"), address.clone()),
+        .Search { query } => (oihar.model.say(l, "¿Busco esto en internet?", "Shall I search for this?"), query.clone()),
+        .Remember { fact } => (oihar.model.say(l, "¿Lo guardo?", "Shall I save it?"), fact.clone()),
+        .Forget { fact } => (oihar.model.say(l, "¿Lo olvido?", "Shall I forget it?"), fact.clone()),
+        _ => (oihar.model.say(l, "¿Lo hago?", "Shall I do it?"), ""),
+    }
+}
+
+/// The question that the voice asks. It never says the number: the person has to look.
+pub fn question(p: Plan, l: oihar.model.Lang) -> str {
+    let what = match p {
+        .Send { to, text } => oihar.model.say(l, "Voy a mandar a ${after_at(to)}: $text", "I am about to send ${after_at(to)}: $text"),
+        .Reply { from, text, .. } => oihar.model.say(l, "Voy a contestar a ${after_at(from)}: $text", "I am about to answer ${after_at(from)}: $text"),
+        .Press { label, .. } => oihar.model.say(l, "Voy a pulsar $label", "I am about to press $label"),
+        .Write { label, text, .. } => oihar.model.say(l, "Voy a escribir en $label: $text", "I am about to write in $label: $text"),
+        .Page { address } => oihar.model.say(l, "Voy a abrir ${oihar.acts.site(address) ?? "una página"}", "I am about to open ${oihar.acts.site(address) ?? "a page"}"),
+        .Search { query } => oihar.model.say(l, "Voy a buscar: $query", "I am about to search for: $query"),
+        .Remember { fact } => oihar.model.say(l, "Voy a guardar: $fact", "I am about to save: $fact"),
+        .Forget { fact } => oihar.model.say(l, "Voy a olvidar: $fact", "I am about to forget: $fact"),
+        _ => oihar.model.say(l, "Voy a hacerlo", "I am about to do it"),
+    }
+    let end: [u8] = what
+    let dot = if end.len() > 0 && (end[end.len() - 1] == 46 || end[end.len() - 1] == 63 || end[end.len() - 1] == 33) { "" } else { "." }
+    oihar.model.say(l, "$what$dot Si está bien, di adelante y el número que ves.", "$what$dot If that is right, say go ahead and the number that you see.")
+}
+
+priv fn after_at(name: str) -> str { if (try name.find("@")) is .Ok(i) { name[i + 1..name.len()].clone() } else { name.clone() } }
+
+/// Does it. The text is for the model: what happened, and nothing that is not known.
+pub fn Hands.act(mut h: Hands, p: Plan, d: oihar.voice.Desk, turn: u64) -> Result<str, str> needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match p {
+        .Launch { id, name } => match launch("gtk-launch", id) { .Ok(_) => .Ok("The computer was asked to start $name. Say that it is opening, not that it is open: its window has not been seen yet."), .Err(e) => .Err(e) },
+        .Page { address } => match launch("xdg-open", address) { .Ok(_) => .Ok("Done: the browser was asked to open $address."), .Err(e) => .Err(e) },
+        .Windows => match h.pando("desktop_apps", [], d, turn) {
+            .Ok(t) => {
+                let out = "Open windows that can be read:"
+                for w in windows(t) { out.push("\n- ${w.title} (${w.name})") }
+                .Ok(move out)
+            },
+            .Err(e) => .Err(e),
+        },
+        .Read { window } => match h.look(window, d, turn) {
+            .Ok(all) => {
+                let out = "Content of the window ${window.title}:"
+                for e in all { out.push("\n${if e.role == "label" { "" } else { "[${e.role}] " }}${e.label}") }
+                .Ok(if all.len() == 0 { "The window ${window.title} gives no text to read." } else { move out })
+            },
+            .Err(e) => .Err(e),
+        },
+        .Press { window, role, label } => match h.again(window, role, label, d, turn) {
+            .Ok(r) => match h.pando("desktop_click", [("ref", r)], d, turn) { .Ok(_) => .Ok("Done: $label was pressed."), .Err(e) => .Err(e) },
+            .Err(e) => .Err(e),
+        },
+        .Write { window, role, label, text } => match h.again(window, role, label, d, turn) {
+            .Ok(r) => match h.pando("desktop_type", [("ref", r), ("text", text.clone())], d, turn) { .Ok(_) => .Ok("Done: the text was written in $label."), .Err(e) => .Err(e) },
+            .Err(e) => .Err(e),
+        },
+        .Search { query } => h.pando("web_search", [("query", query.clone())], d, turn),
+        .Agents => match crew() {
+            .Ok(all) => {
+                let out = "Agents:"
+                for a in all {
+                    let work = match a.work { .Busy => "working", .Waiting => "waiting for the user", .Done => "finished", .Quiet => "idle" }
+                    out.push("\n- ${after_at(a.name)}: $work${if a.detail.is_empty() { "" } else { ". ${a.detail}" }}")
+                }
+                .Ok(if all.len() == 0 { "No agent is running." } else { move out })
+            },
+            .Err(e) => .Err(e),
+        },
+        .Send { to, text } => match run("agentd", ["send", "--no-autostart", "--subject", "Oihar", "--", to.clone(), text.clone()], 10) {
+            .Ok(_) => .Ok("Done: the message is in the mailbox of ${after_at(to)}. It has not answered yet."), .Err(e) => .Err(e)
+        },
+        .Inbox => match inbox() {
+            .Ok(all) => {
+                let out = "Messages:"
+                for m in all { out.push("\n- number ${m.id}, from ${after_at(m.from)}: ${one_line(m.text)}") }
+                .Ok(if all.len() == 0 { "There are no messages." } else { move out })
+            },
+            .Err(e) => .Err(e),
+        },
+        .Reply { id, from, text } => match run("agentd", ["reply", "--no-autostart", "--", id.clone(), text.clone()], 10) { .Ok(_) => .Ok("Done: the answer was sent to ${after_at(from)}."), .Err(e) => .Err(e) },
+        .Remember { fact } => {
+            let all = h.facts()
+            if all.contains(fact) { return .Ok("Done: it was already saved.") }
+            if all.len() >= 60 { return .Err("the memory is full: something must be forgotten first.") }
+            all.push(fact.clone())
+            if h.keep(all) { .Ok("Done: saved.") } else { .Err("it could not be saved.") }
+        },
+        .Forget { fact } => {
+            let all = h.facts()
+            all.retain({ f => f != fact })
+            if h.keep(all) { .Ok("Done: forgotten.") } else { .Err("it could not be deleted.") }
+        },
+    }
+}

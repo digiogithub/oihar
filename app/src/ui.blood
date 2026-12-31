@@ -313,6 +313,16 @@ priv fn look(mut u: Ui, mut f: oihar.draw.Fonts, s: oihar.model.State) {
     u.c.rect(LEFT, y + 6.0, 42.0, 24.0, 12.0, if s.set.listen { LEAF } else if ears { 0xB4C6B6 } else { LINE })
     u.c.disc(LEFT + if s.set.listen { 30.0 } else { 12.0 }, y + 18.0, 9.0, 0xFFFFFF)
     let _ = u.c.text(mut f, LEFT + 54.0, y + 23.5, 15.0, .Regular, INK, oihar.model.say(l, "Escuchar por el micrófono", "Listen through the microphone"))
+    let sound = u.hit(sx, y, 280.0, 36.0, 8.0, .Sound)
+    u.c.rect(sx, y + 6.0, 42.0, 24.0, 12.0, if s.set.sound { LEAF } else if sound { 0xB4C6B6 } else { LINE })
+    u.c.disc(sx + if s.set.sound { 30.0 } else { 12.0 }, y + 18.0, 9.0, 0xFFFFFF)
+    let _ = u.c.text(mut f, sx + 54.0, y + 23.5, 15.0, .Regular, INK, oihar.model.say(l, "Oír tu voz, no solo leerla", "Hear your voice, not just read it"))
+    let state = match s.sound {
+        .Loading => oihar.model.say(l, "Preparando el oído…", "Getting my hearing ready…"),
+        .Missing => oihar.model.say(l, "Falta omni/audio.gguf", "omni/audio.gguf is missing"),
+        _ => if s.set.sound { oihar.model.say(l, "Leo la transcripción y además oigo", "I read the transcript and hear you too") } else { oihar.model.say(l, "Ahora solo leo la transcripción", "Right now I only read the transcript") },
+    }
+    let _ = u.c.text(mut f, sx + 54.0, y + 43.0, 13.0, .Regular, MUTE, state)
     y += 56.0
     let bw = u.button(mut f, LEFT, y, oihar.model.say(l, "Volver a mi rincón", "Back to my corner"), false, .Home)
     let _ = u.button(mut f, LEFT + bw + 8.0, y, oihar.model.say(l, "Cerrar Oihar", "Quit Oihar"), false, .Quit)
@@ -343,15 +353,30 @@ pub fn bubble(mut u: Ui, mut f: oihar.draw.Fonts, text: str) {
 
 pub const ASK_W: f64 = 400.0
 
-pub fn ask_height(a: oihar.model.Ask) -> f64 { 296.0 + a.steps.len().to_f64() * 30.0 }
+priv const BODY: f64 = 23.0
+
+priv fn body_lines(mut f: oihar.draw.Fonts, a: oihar.model.Ask) -> Vec<str> {
+    if a.body.is_empty() { [] } else { f.wrap(a.body, 16.0, .Regular, ASK_W - 64.0) }
+}
+
+pub fn ask_height(mut f: oihar.draw.Fonts, a: oihar.model.Ask) -> f64 {
+    let lines = body_lines(mut f, a).len().to_f64()
+    296.0 + a.steps.len().to_f64() * 30.0 + (if lines > 0.0 { lines * BODY + 20.0 } else { 0.0 })
+}
 
 pub fn ask(mut u: Ui, mut f: oihar.draw.Fonts, a: oihar.model.Ask, l: oihar.model.Lang) {
     u.reset()
-    u.card(ASK_W, ask_height(a), 16.0, 0xFFFFFF)
+    u.card(ASK_W, ask_height(mut f, a), 16.0, 0xFFFFFF)
     let x = INSET + 32.0
     let y = INSET + 56.0
     let title = f.fit(a.title, 26.0, .Bold, ASK_W - 64.0)
     let _ = u.c.text(mut f, x, y, 26.0, .Bold, INK, title)
+    if !a.body.is_empty() { y += 6.0 }
+    for line in body_lines(mut f, a) {
+        let _ = u.c.text(mut f, x, y + 28.0, 16.0, .Regular, INK, line)
+        y += BODY
+    }
+    if !a.body.is_empty() { y += 14.0 }
     let _ = u.c.text(mut f, x, y + 28.0, 15.0, .Regular, MUTE, a.note)
     let _ = u.c.text(mut f, x - 4.0, y + 132.0, 108.0, .Bold, LEAF, a.number)
     let n = a.steps.len()

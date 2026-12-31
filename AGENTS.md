@@ -7,8 +7,8 @@ Rules for AI agents working in this repository.
 1. `docs/brief.md`: requirements, decisions in force and open decisions.
 2. `docs/feasibility.md`: what is measured, what is only read, risks, milestones.
 
-The interface and the spoken conversation exist (`app/`). The agent loop, Pando tools and screen understanding do not:
-do not describe planned parts as existing, in documents or in the interface.
+The interface, the spoken conversation and the agent loop with its tools exist (`app/`). Understanding
+images of the screen does not: do not describe planned parts as existing, in documents or in the interface.
 
 ## Decisions in force (product owner, 2026-12-30)
 
@@ -60,7 +60,8 @@ do not describe planned parts as existing, in documents or in the interface.
 
 - Vendor llama.cpp-omni pinned to a commit (evaluated: `47bc1885`). Keep local changes as small
   patches, so upstream can be followed.
-- Call it through a thin C façade modelled on `tools/omni/omni-ios.h`.
+- Call it through the thin C façade `app/native/think.c`, over `llama.h`. The audio encoder
+  (`native/engines/hearing.cc`) is optional at run time; the vision part is not linked (ADR 0003).
 - Do not rewrite tensor kernels in Blood. Tuning means placement, quantisation, threads, batch
   and cache settings, each justified by a benchmark on the target machine.
 
@@ -88,18 +89,27 @@ do not describe planned parts as existing, in documents or in the interface.
 - Voice match is a filter, not authentication: a recording can pass it.
 - Fail closed, and always tell the user why something was ignored.
 - Spawn processes with argument arrays, never through a shell string built by a model.
+- A new tool goes in `acts.tools`, its rule in `acts.gate` (in doubt, ask) and a test of the gate in
+  `logic_tests`. What was refused or failed is said with fixed sentences, not by the model.
+- Programs that outlive the question go through `hands.launch`; `run` waits for their pipes.
+- Test tools with stand-ins for `agentd` and `xdg-open` first in the `PATH`, a private compositor and
+  its own session bus (`dbus-run-session`): otherwise Pando reads the owner's real windows.
 
 ## Layout
 
+- `tools/`: `release.sh` makes a portable archive in `dist/` and publishes nothing; `licences.sh`
+  collects third-party licences. Raise `VERSION` in `app/src/main.blood` first; tags are `vX.Y.Z`.
 - `docs/`: brief, feasibility, `adr/`.
 - `blood.sh`: the pinned toolchain. Run it from `app/`: `check`, `test`, `lint`,
   `build oihar.main -o ../oihar`.
 - `app/src/`: `app` (loop, input, surfaces), `ui` (window, bubble, confirmation card),
   `creature` (forms and moods), `draw` (painter and text), `model` (state and signals),
-  `voice` (tasks `ears` and `mind`), `words` (name, language, sentences), `mend` (lost accents),
+  `voice` (tasks `ears` and `mind`), `words` (name, language, sentences),
+  `acts` (tools, prompt, safety gate), `hands` (does what was asked: Pando, agentd, applications, facts),
+  `typed` (`oihar type`, the conversation from the keyboard),
   `print` (voiceprint, `enroll`, `hear`), `engine` (FFI of the voice), `settings`, `agents` (reads agentd), `story` (demonstration), `shot` (PNG captures).
 - `app/native/`: Wayland host in C, generated protocol code and embedded font. `fonts.c` comes
-  from `uv run app/tools/fonts.py` and `lexicon.c` from `app/tools/lexicon.py`; do not edit them.
+  from `uv run app/tools/fonts.py`; do not edit it.
 - `app/native/engines/`: `build.sh` makes the static engines in `lib/` and `include/` (ignored).
 - `spikes/m2/`: Python that compares models on recordings. Development only.
 - `spikes/omni/`: MiniCPM-o (llama.cpp-omni, CUDA) and sherpa-onnx in one Blood process.

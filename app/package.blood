@@ -5,6 +5,9 @@ Package {
     src: "src"
     toolchain: "0.0.28"
     deps: [
+        Dep { name: "mcp", source: .Blood, caps: [] }
+        Dep { name: "mcp.client", source: .Blood, caps: [] }
+        Dep { name: "mcp.process", source: .Blood, caps: [.Clock, .Process] }
         Dep { name: "svg", source: .Blood, caps: [] }
         Dep { name: "text.font", source: .Blood, caps: [] }
         Dep { name: "toml", source: .Blood, caps: [] }
@@ -13,11 +16,11 @@ Package {
     ffi: Ffi {
         symbols: ["oh_*"]
         linux: Link {
-            c_sources: ["native/shell.c", "native/protocols.c", "native/fonts.c", "native/audio.c", "native/speech.c", "native/omni.c", "native/lexicon.c"]
+            c_sources: ["native/shell.c", "native/protocols.c", "native/fonts.c", "native/audio.c", "native/speech.c", "native/think.c"]
             include_dirs: ["native/engines/include"]
             lib_dirs: ["native/engines/lib"]
             c_flags: ["-std=gnu11", "-D_REENTRANT"]
-            libs: ["wayland-client", "pipewire-0.3", "omni", "omni_fc_protocol", "llama-common", "llama-common-base", "cpp-httplib", "ssl", "crypto", "llama", "ggml", "ggml-cpu", "ggml-cuda", "ggml-base", "gomp", "cublas", "cublasLt", "cudart", "cuda", "oihar-speech", "oihar-echo", "stdc++", "m", "pthread", "dl"]
+            libs: ["wayland-client", "pipewire-0.3", "oihar-hearing", "llama", "ggml", "ggml-cpu", "ggml-cuda", "ggml-base", "gomp", "cublas", "cublasLt", "cudart", "cuda", "oihar-speech", "oihar-echo", "stdc++", "m", "pthread", "dl"]
         }
     }
 }

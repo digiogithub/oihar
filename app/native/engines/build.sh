@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetches and builds the engines into native/engines/{lib,include}. Run once, from anywhere.
 # Needs git, curl, cmake, meson, ninja, g++-12 and CUDA 12. Takes a few minutes and about 3 GB.
-#   build.sh [speech|echo|omni|headers]...    (default: all)
+#   build.sh [speech|echo|model|headers]...    (default: all)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=${OIHAR_ENGINE_WORK:-$here/work}
@@ -34,23 +34,33 @@ echo_canceller() {
     ar rs "$lib/liboihar-echo.a" "$work/apm.o"
 }
 
-omni() {
+model() {
     src=$work/llama.cpp-omni
     if [ ! -d "$src" ]; then
         git clone https://github.com/tc-mb/llama.cpp-omni "$src"
         git -C "$src" checkout "$OMNI"
-        git -C "$src" apply "$here/omni-cpu-moe.patch"
     fi
-    cmake -S "$src" -B "$src/b" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_CUDA=ON \
-        -DCMAKE_CUDA_ARCHITECTURES="${OIHAR_CUDA_ARCH:-89}" -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-12 \
+    # OIHAR_PORTABLE=1 is for releases: any x86-64 CPU with AVX2 and the NVIDIA cards since Turing,
+    # instead of this very machine. It takes far longer to build.
+    out=$src/b native=ON cards=${OIHAR_CUDA_ARCH:-89}
+    if [ "${OIHAR_PORTABLE:-0}" = 1 ]; then out=$src/rel native=OFF cards=${OIHAR_CUDA_ARCH:-75;80;86;89}; fi
+    cmake -S "$src" -B "$out" -DGGML_NATIVE=$native -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_CUDA=ON \
+        -DCMAKE_CUDA_ARCHITECTURES="$cards" -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-12 \
         -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
-    cmake --build "$src/b" --target omni -j
-    find "$src/b" -name '*.a' -exec cp {} "$lib/" \;
-    cp "$src/tools/omni/omni-ios.h" "$inc/"
+    cmake --build "$out" --target llama -j
+    # Only the audio encoder of tools/omni: the rest brings its own agent, voice and server.
+    for part in "$src/tools/omni/audition.cpp" "$here/hearing.cc"; do
+        g++-12 -O2 -std=c++17 -fPIC -I"$src/include" -I"$src/ggml/include" -I"$src/vendor" -I"$src/tools/omni" \
+            -c "$part" -o "$work/$(basename "${part%.*}").o"
+    done
+    rm -f "$lib/liboihar-hearing.a"
+    ar rcs "$lib/liboihar-hearing.a" "$work/audition.o" "$work/hearing.o"
+    find "$out" -name '*.a' -exec cp {} "$lib/" \;
+    cp "$src/include/llama.h" "$src"/ggml/include/ggml*.h "$src/ggml/include/gguf.h" "$inc/"
 }
 
-[ $# -gt 0 ] || set -- headers speech echo omni
+[ $# -gt 0 ] || set -- headers speech echo model
 for part in "$@"; do
-    case $part in echo) echo_canceller ;; headers | speech | omni) $part ;; *) echo "unknown part: $part" >&2; exit 2 ;; esac
+    case $part in echo) echo_canceller ;; headers | speech | model) $part ;; *) echo "unknown part: $part" >&2; exit 2 ;; esac
 done

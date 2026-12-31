@@ -64,7 +64,7 @@ pub fn draw(view: str, path: str, scale: f64) -> bool needs { oihar.native.Shell
         if oihar.story.step(19) is .Some(p) {
             let part = move p
             if move part.1 is .Confirm { ask } {
-                let u = oihar.ui.Ui.new(oihar.ui.ASK_W + 56.0, oihar.ui.ask_height(ask) + 56.0, scale) ?? { return false }
+                let u = oihar.ui.Ui.new(oihar.ui.ASK_W + 56.0, oihar.ui.ask_height(mut f, ask) + 56.0, scale) ?? { return false }
                 oihar.ui.ask(mut u, mut f, ask, lang)
                 return save(u.c, path)
             }

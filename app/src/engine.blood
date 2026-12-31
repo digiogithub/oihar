@@ -1,4 +1,4 @@
-/// The C side of the voice: audio, speech models and the omni model. See `native/*.c`.
+/// The C side of the voice: audio, speech models and the language model. See `native/*.c`.
 namespace oihar.engine
 
 /// Handles are opaque; 0 means that it could not load. Each handle belongs to one task.
@@ -30,11 +30,15 @@ pub shareable extern service Engine {
     fn private(path: [u8], folder: bool) = "oh_private"
     fn wav_read(path: [u8], mut out: [f32]) -> i32 = "oh_wav_read"
 
-    fn lexicon(which: i32, mut out: [u8]) -> u64 = "oh_lexicon"
-
-    fn omni_open(dir: [u8], ram_layers: i32, n_ctx: i32) -> u64 = "oh_omni_open"
-    fn omni_begin(h: u64, dir: [u8], prompt: std.ffi.CStr) -> i32 = "oh_omni_begin"
-    fn omni_unit(h: u64, seq: i64, pcm: [i16], only_listen: bool, mut text: [u8], mut info: [i32]) -> i32 = "oh_omni_unit"
-    fn omni_end(h: u64) = "oh_omni_end"
-    fn omni_close(h: u64) = "oh_omni_close"
+    fn think_open(dir: [u8], ram_layers: i32, n_ctx: i32) -> u64 = "oh_think_open"
+    fn think_learn(h: u64, text: [u8]) -> i32 = "oh_think_learn"
+    fn think_begin(h: u64) = "oh_think_begin"
+    fn think_read(h: u64, text: [u8], markup: bool) -> i32 = "oh_think_read"
+    fn think_hear(h: u64, hearing: u64, x: [f32]) -> i32 = "oh_think_hear"
+    fn think_write(h: u64, mut out: [u8]) -> i32 = "oh_think_write"
+    fn think_free(h: u64) -> i32 = "oh_think_free"
+    fn think_close(h: u64) = "oh_think_close"
+    fn hearing_open(dir: [u8]) -> u64 = "oh_hearing_open"
+    fn hearing_close(h: u64) = "oh_hearing_close"
+    fn dice(below: u32) -> u32 = "oh_dice"
 }

@@ -1,7 +1,7 @@
 /// The voice: hears, decides who speaks and to whom, answers, and falls silent when interrupted.
 ///
 /// Two tasks run beside the interface. `ears` owns the microphone and recognition, `mind` owns
-/// the omni model and the synthesis. They talk to the interface only through `Signal`s.
+/// the language model, the actions and the synthesis. They talk to the interface only through `Signal`s.
 namespace oihar.voice
 
 /// What the owner's voice sounds like. Empty until it is enrolled.
@@ -14,15 +14,18 @@ pub const SAME: f32 = 0.36f32
 priv const OPEN_MS: u64 = 8000
 priv const HZ: u64 = 16000
 
-priv const PROMPT: std.ffi.CStr = c"You are Oihar, a voice companion that lives on the user's desktop. The user speaks Spanish or English. Always answer in the language of the last thing the user said: Spanish of Spain, or English. Answer in one to three short, clear sentences, as in a conversation. You can only talk for now, about anything you know: you cannot open programs, see the screen, read or change calendars, files, mail or messages, or look anything up. When asked for any of that, say plainly that you cannot do it yet, and do not offer it. Never invent data about the user and never pretend that something was done."
+/// How long a confirmation waits.
+priv const CONFIRM_MS: u64 = 40000
+/// After this long without talking, a conversation is over and is forgotten.
+priv const FORGET_MS: u64 = 600_000
 
-/// Something the owner said to Oihar. It arrives in parts while they speak, so that the model has
-/// already heard most of it when they finish.
+/// Something the owner said to Oihar.
 pub struct Job {
-    pub audio: Vec<f32>
-    pub last: bool
+    pub text: str
     pub lang: oihar.model.Lang
     pub turn: u64
+    /// The phrase at 16 kHz, when the model has to hear it too. Kept in memory only.
+    pub sound: Vec<f32> = []
 }
 
 /// What the tasks and the interface share.
@@ -31,6 +34,8 @@ pub struct Desk {
     pub jobs: std.sync.Channel<Job>
     /// The person wants to be heard.
     pub listen: std.sync.Atomic<bool>
+    /// The model hears the phrase, besides reading it.
+    pub sound: std.sync.Atomic<bool>
     pub quit: std.sync.Atomic<bool>
     /// Goes up when an answer must stop: a new phrase or an interruption.
     pub turn: std.sync.Atomic<u64>
@@ -38,6 +43,28 @@ pub struct Desk {
     pub open_until: std.sync.Atomic<u64>
     /// The mind is preparing or saying an answer.
     pub busy: std.sync.Atomic<bool>
+    /// The person pressed Cancel on the confirmation card.
+    pub refuse: std.sync.Atomic<bool>
+}
+
+pub fn Desk.new() -> Desk {
+    Desk {
+        signals: std.sync.Channel.new(256)
+        jobs: std.sync.Channel.new(8)
+        listen: std.sync.Atomic.new(false)
+        sound: std.sync.Atomic.new(false)
+        quit: std.sync.Atomic.new(false)
+        turn: std.sync.Atomic.new(0u64)
+        open_until: std.sync.Atomic.new(0u64)
+        busy: std.sync.Atomic.new(false)
+        refuse: std.sync.Atomic.new(false)
+    }
+}
+
+pub fn Desk.release(move d: Desk) {
+    let Desk { signals, jobs, .. } = move d
+    std.sync.Channel.release(move signals)
+    std.sync.Channel.release(move jobs)
 }
 
 pub fn cosine(a: [f32], b: [f32]) -> f32 {
@@ -106,10 +133,10 @@ pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print) needs { oih
     let mine = false
     let next_look: u64 = 0  // position of the next partial recognition
     let cut = false         // the current speech interrupted an answer
-    let waiting = false     // the phrase is for Oihar: the interface shows it, the model hears it
-    let sent: u64 = 0       // position up to which the model has the phrase
+    let waiting = false     // the phrase is for Oihar: the interface shows it
     let turn: u64 = 0
     let shown = ""
+    let lang = oihar.model.Lang.Es
     while !d.quit.load(.Acquire) {
         let want = d.listen.load(.Acquire)
         if want != on {
@@ -176,7 +203,6 @@ pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print) needs { oih
                 if !waiting {
                     let _ = d.signals.try_send(.Mood { mood: .Listening })
                     waiting = true
-                    sent = since
                     turn = d.turn.fetch_add(1, .AcqRel) + 1
                     oihar.engine.Engine.hush()
                     d.busy.store(true, .Release)
@@ -186,10 +212,6 @@ pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print) needs { oih
                     let _ = d.signals.try_send(.Hearing { text: oihar.words.named(t) })
                 }
             }
-        }
-        while waiting && fed >= sent + HZ {
-            let _ = d.jobs.try_send(Job { audio: tape.cut(sent, sent + HZ), last: false, lang: .Es, turn })
-            sent += HZ
         }
         let start: u64 = 0
         let len: u64 = 0
@@ -220,15 +242,15 @@ pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print) needs { oih
                 let _ = d.signals.try_send(.Stranger)
                 continue
             }
-            let lang = oihar.words.tongue(t, .Es)
+            lang = oihar.words.tongue(t, lang)
             if !early {
                 turn = d.turn.fetch_add(1, .AcqRel) + 1
                 oihar.engine.Engine.hush()
                 d.busy.store(true, .Release)
             }
-            let _ = d.signals.try_send(.Heard { lang, text: oihar.words.named(t) })
-            let rest = if early { tape.cut(sent, start + len + 3200) } else { move x }
-            let _ = d.jobs.try_send(Job { audio: move rest, last: true, lang, turn })
+            let text = oihar.words.named(t)
+            let _ = d.signals.try_send(.Heard { lang, text: text.clone() })
+            let _ = d.jobs.try_send(Job { text: move text, lang, turn, sound: if d.sound.load(.Acquire) { move x } else { [] } })
         }
         tape.trim()
     }
@@ -253,16 +275,38 @@ priv fn judge(who: u64, x: [f32], print: Print, mut face: Vec<f32>) -> f32 needs
 }
 
 /// The part that answers.
-priv struct Mind { omni: u64, voice: u64, seq: i64, begun: bool, pcm: Vec<f32>, words: oihar.mend.Lexicon }
+priv struct Mind {
+    brain: u64
+    /// The audio encoder; 0 while the model only reads.
+    hearing: u64 = 0
+    /// It did not load. Tried again when the person turns it off and on.
+    deaf: bool = false
+    voice: u64
+    pcm: Vec<f32>
+    knows: bool
+    /// The phrase being answered.
+    turn: u64
+    lang: oihar.model.Lang
+    /// This turn has said something already.
+    began: bool = false
+    /// A conversation is open in the model.
+    live: bool = false
+    /// It has read text from outside.
+    read: bool = false
+    /// Everything that the person said in it.
+    said: str = ""
+    last: u64 = 0
+}
 
 /// Says one sentence. False when it was interrupted.
-priv fn Mind.speak(mut m: Mind, d: Desk, turn: u64, first: bool, text: str, lang: oihar.model.Lang) -> bool needs { oihar.engine.Engine } {
-    let line = if lang is .Es { oihar.mend.mend(m.words, text) } else { text.trim().clone() }
+priv fn Mind.speak(mut m: Mind, d: Desk, text: str, lang: oihar.model.Lang) -> bool needs { oihar.engine.Engine } {
+    let line = text.trim().clone()
     if line.is_empty() { return true }
     let n = if m.voice == 0 { 0i32 } else { oihar.engine.Engine.voice_say(m.voice, line, lang is .Es, 0, mut m.pcm) }
-    if d.turn.load(.Acquire) != turn { return false }
+    if d.turn.load(.Acquire) != m.turn { return false }
     if n > 0 { oihar.engine.Engine.say(m.pcm.view_of()[0..n.to_u64()]) }
-    if first {
+    if !m.began {
+        m.began = true
         let _ = d.signals.try_send(.Mood { mood: .Speaking })
         let _ = d.signals.try_send(.Said { lang, text: move line })
     } else {
@@ -271,84 +315,300 @@ priv fn Mind.speak(mut m: Mind, d: Desk, turn: u64, first: bool, text: str, lang
     true
 }
 
-/// Answers one phrase. False when it was interrupted.
-priv fn Mind.answer(mut m: Mind, d: Desk, dir: str, job: Job) -> bool needs { oihar.engine.Engine } {
-    if m.omni == 0 {
-        if !job.last { return true }
-        return m.speak(d, job.turn, true, oihar.model.say(job.lang, "Te he oído, pero me falta el modelo con el que pienso.", "I heard you, but the model that I think with is missing."), job.lang)
-    }
-    // The memory of the model is finite: start again before it fills.
-    if m.begun && m.seq > 220 {
-        oihar.engine.Engine.omni_end(m.omni)
-        m.begun = false
-    }
-    if !m.begun {
-        if oihar.engine.Engine.omni_begin(m.omni, dir, PROMPT) != 0 { return false }
-        m.begun = true
-        m.seq = 0
-    }
-    let unit: Vec<i16> = Vec.filled(HZ, 0i16)
-    let bytes: Vec<u8> = Vec.filled(2048, 0u8)
-    let info: Vec<i32> = Vec.filled(4, 0i32)
-    let heard = (job.audio.len() + HZ - 1) / HZ
-    let raw = std.bytes.Bytes.new()
-    let first = true
-    let quiet: u64 = 0
-    for u in 0..if job.last { heard + 45 } else { heard } {
-        if d.turn.load(.Acquire) != job.turn || d.quit.load(.Acquire) { return false }
-        for i in 0..HZ {
-            let at = u * HZ + i
-            unit[i] = if at < job.audio.len() { (std.num.clamp(job.audio[at], -1.0f32, 1.0f32) * 32767.0f32).to_i16() } else { 0i16 }
-        }
-        let k = oihar.engine.Engine.omni_unit(m.omni, m.seq, unit.view_of(), !job.last || u + 1 < heard, mut bytes, mut info)
-        m.seq += 1
-        if k < 0 {
-            oihar.engine.Engine.omni_end(m.omni)
-            m.begun = false
-            return false
-        }
-        if info[0] != 0 { raw.push_bytes(bytes.view_of()[0..info[2].to_u64()]) } else if u >= heard { quiet += 1 }
-        let so_far = std.text.from_utf8_lossy(raw.view_of())
-        loop {
-            let at = oihar.words.sentence(so_far) ?? (if first { oihar.words.clause(so_far) ?? 0 } else { 0 })
-            if at == 0 { break }
-            let line = so_far[0..at].clone()
-            let rest = so_far[at..so_far.len()].clone()
-            if !m.speak(d, job.turn, first, line, oihar.words.tongue(line, job.lang)) { return false }
-            first = false
-            raw.clear()
-            raw.push_str(rest)
-            so_far = move rest
-        }
-        let ended = info[1] != 0 && u + 1 >= heard && (raw.len() > 0 || !first)
-        if ended || quiet > 5 {
-            return m.speak(d, job.turn, first, so_far, oihar.words.tongue(so_far, job.lang))
-        }
-    }
-    true
+/// Adds to the conversation. `markup` only for text that Oihar itself writes.
+priv fn Mind.tell(mut m: Mind, text: str, markup: bool) needs { oihar.engine.Engine } {
+    if m.live && oihar.engine.Engine.think_read(m.brain, text, markup) < 0 { m.live = false }
 }
 
-pub fn mind(d: Desk, dir: str, ram_layers: i32, think: bool) needs { oihar.engine.Engine } {
+priv enum Written { Whole { text: str }, Cut, Broken }
+
+/// Lets the model write, and says each sentence as soon as it is complete. Calls are not said.
+priv fn Mind.write(mut m: Mind, d: Desk) -> Written needs { oihar.engine.Engine } {
+    m.tell("<|im_start|>assistant\n<think>\n\n</think>\n\n", true)
+    let piece: Vec<u8> = Vec.filled(256, 0u8)
+    let all = std.bytes.Bytes.new()
+    let spoken: u64 = 0
+    let quiet = false
+    for _i in 0..500u64 {
+        if !m.live { return .Broken }
+        if d.turn.load(.Acquire) != m.turn || d.quit.load(.Acquire) { return .Cut }
+        let n = oihar.engine.Engine.think_write(m.brain, mut piece)
+        if n < 0 {
+            m.live = false
+            return .Broken
+        }
+        if n == 0 { break }
+        all.push_bytes(piece.view_of()[0..n.to_u64()])
+        if quiet { continue }
+        let so_far = std.text.from_utf8_lossy(all.view_of()[spoken..all.len()])
+        if so_far.contains("<") {
+            quiet = true
+            let at = so_far.find("<") ?? 0
+            if !m.speak(d, so_far[0..at], oihar.words.tongue(so_far, m.lang)) { return .Cut }
+            continue
+        }
+        let at = oihar.words.sentence(so_far) ?? (if !m.began { oihar.words.clause(so_far) ?? 0 } else { 0 })
+        if at == 0 { continue }
+        let line = so_far[0..at].clone()
+        spoken += at
+        if !m.speak(d, line, oihar.words.tongue(line, m.lang)) { return .Cut }
+    }
+    if !quiet {
+        let line = std.text.from_utf8_lossy(all.view_of()[spoken..all.len()])
+        if !m.speak(d, line, oihar.words.tongue(line, m.lang)) { return .Cut }
+    }
+    .Whole { text: std.text.from_utf8_lossy(all.view_of()) }
+}
+
+/// `why` is for the model; `say` is what the person hears.
+priv enum Verdict { Yes, No { why: str, say: str }, Other { job: Job } }
+
+/// Shows the action, asks, and waits for the owner to say the number.
+priv fn Mind.confirm(mut m: Mind, d: Desk, plan: oihar.hands.Plan) -> Verdict needs { oihar.engine.Engine } {
+    if !m.knows { return .No { why: "this needs a confirmation, and Oihar has not learned the user's voice yet.", say: oihar.model.say(m.lang, "Para eso necesito conocer tu voz, y todavía no la he aprendido.", "For that I need to know your voice, and I have not learned it yet.") } }
+    let dice = oihar.engine.Engine.dice(40)
+    if dice >= 40 { return .No { why: "it could not ask for a confirmation.", say: oihar.model.say(m.lang, "No puedo pedirte confirmación, así que no lo hago.", "I cannot ask you to confirm, so I will not do it.") } }
+    let want = oihar.acts.number(dice)
+    let text = oihar.hands.describe(plan, m.lang)
+    d.refuse.store(false, .Release)
+    let _ = d.signals.try_send(.Confirm { ask: oihar.model.Ask {
+        title: text.0.clone(), body: text.1.clone(), number: "$want", steps: []
+        note: oihar.model.say(m.lang, "Para seguir, di «adelante» y", "To go on, say “go ahead” and")
+    } })
+    // The answer can come while the question is still being said.
+    d.open_until.store(oihar.engine.Engine.now_ms() + CONFIRM_MS + 60000, .Release)
+    let whole = m.speak(d, oihar.hands.question(plan, m.lang), m.lang)
+    while whole && d.turn.load(.Acquire) == m.turn && oihar.engine.Engine.left_ms() > 0 && !d.refuse.load(.Acquire) { oihar.engine.Engine.rest(20) }
+    d.busy.store(false, .Release)
+    let _ = d.signals.try_send(.Mood { mood: .Listening })
+    let end = oihar.engine.Engine.now_ms() + CONFIRM_MS
+    d.open_until.store(end, .Release)
+    let out: Verdict = .No { why: "the user did not confirm in time.", say: oihar.model.say(m.lang, "No me has confirmado, así que no lo he hecho.", "You did not confirm, so I have not done it.") }
+    while !d.quit.load(.Acquire) {
+        if d.refuse.load(.Acquire) {
+            oihar.engine.Engine.hush()
+            out = .No { why: "the user cancelled it.", say: oihar.model.say(m.lang, "Vale, no lo hago.", "All right, I will not do it.") }
+            break
+        }
+        if d.jobs.try_recv() is .Ok(job) {
+            if d.turn.load(.Acquire) != job.turn { continue }
+            m.turn = job.turn
+            m.lang = job.lang
+            if oihar.acts.confirms(job.text, want) {
+                out = .Yes
+            } else if oihar.acts.has_number(job.text) {
+                out = .No { why: "the user did not confirm it.", say: oihar.model.say(m.lang, "Ese no es el número, así que no lo he hecho.", "That is not the number, so I have not done it.") }
+            } else if oihar.acts.refuses(job.text) && oihar.words.split(job.text).len() < 6 {
+                out = .No { why: "the user said no.", say: oihar.model.say(m.lang, "Vale, no lo hago.", "All right, I will not do it.") }
+            } else if oihar.words.split(job.text).len() < 4 || oihar.acts.tries(job.text) {
+                out = .No { why: "the user did not say the number.", say: oihar.model.say(m.lang, "Me hace falta el número, así que no lo he hecho.", "I need the number, so I have not done it.") }
+            } else {
+                out = .Other { job: move job }
+            }
+            break
+        }
+        // Somebody may be speaking when the time ends.
+        if oihar.engine.Engine.now_ms() > end && !d.busy.load(.Acquire) { break }
+        oihar.engine.Engine.rest(20)
+    }
+    m.turn = d.turn.load(.Acquire)
+    m.began = false
+    d.busy.store(true, .Release)
+    let _ = d.signals.try_send(.Settled)
+    out
+}
+
+/// Gives the model the sound of the phrase. Nothing is decided with it:
+/// the gate and the confirmations look only at the text.
+priv fn Mind.listen(mut m: Mind, x: [f32]) needs { oihar.engine.Engine } {
+    m.tell("<|audio_start|>", true)
+    if m.live && oihar.engine.Engine.think_hear(m.brain, m.hearing, x) < 0 { m.live = false }
+    m.tell("<|audio_end|>\n", true)
+}
+
+/// Loads or frees the audio encoder when the setting changes.
+priv fn Mind.tune(mut m: Mind, d: Desk, dir: str) needs { oihar.engine.Engine } {
+    let want = d.sound.load(.Acquire) && m.brain != 0
+    if !want && (m.hearing != 0 || m.deaf) {
+        if m.hearing != 0 { oihar.engine.Engine.hearing_close(m.hearing) }
+        m.hearing = 0
+        m.deaf = false
+        let _ = d.signals.try_send(.Sound { state: .Off })
+    }
+    if want && m.hearing == 0 && !m.deaf {
+        let _ = d.signals.try_send(.Sound { state: .Loading })
+        m.hearing = oihar.engine.Engine.hearing_open(dir)
+        m.deaf = m.hearing == 0
+        let _ = d.signals.try_send(.Sound { state: if m.deaf { .Missing } else { .Ready } })
+    }
+}
+
+/// The model tends to keep the language of the conversation, not that of the last phrase.
+priv fn tongue_note(l: oihar.model.Lang) -> str { if l is .Es { "Answer in Spanish of Spain." } else { "Answer in English." } }
+
+/// The time, and in the first phrase also what the person asked to remember and who can get messages.
+priv fn context(facts: Vec<str>, crew: str, lang: oihar.model.Lang) -> str needs { std.sys.Clock } {
+    let now = try { std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "It is %H:%M on %A %e %B %Y") } catch { _ => "" }
+    let more = if facts.len() == 0 { "" } else { " The user asked you to remember: ${std.text.join(facts, "; ")}." }
+    if !crew.is_empty() { more.push(" Agents running now: $crew.") }
+    "[$now.$more ${tongue_note(lang)}]\n"
+}
+
+/// Answers one phrase, acting when it asks for it. Returns the next phrase if the person changed the subject.
+priv fn Mind.answer(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, job: Job) -> Option<Job> needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    m.turn = job.turn
+    m.lang = job.lang
+    m.began = false
+    if m.brain == 0 {
+        let _ = m.speak(d, oihar.model.say(job.lang, "Te he oído, pero me falta el modelo con el que pienso.", "I heard you, but the model that I think with is missing."), job.lang)
+        return .None
+    }
+    let now = oihar.engine.Engine.now_ms()
+    let facts: Vec<str> = []
+    let crew = ""
+    if !m.live || now > m.last + FORGET_MS || oihar.engine.Engine.think_free(m.brain) < 3000 {
+        oihar.engine.Engine.think_begin(m.brain)
+        m.live = true
+        m.read = false
+        m.said = ""
+        facts = h.facts()
+        // With the names at hand, the model understands "abri" as "brik".
+        crew = oihar.hands.crew_names()
+    }
+    m.said.push(" ${job.text}")
+    m.tell("<|im_start|>user\n", true)
+    // The words come last, as when it only reads: next to the sound it copied orders instead of doing them.
+    if m.live && m.hearing != 0 && job.sound.len() > 0 { m.listen(job.sound.view_of()) }
+    m.tell("${context(facts, crew, m.lang)}${job.text}", false)
+    m.tell("<|im_end|>\n", true)
+    let next: Option<Job> = .None
+    let acted = false
+    let reminded = false
+    for _round in 0..6u64 {
+        let text = match m.write(d) {
+            .Whole { text } => text.clone(),
+            .Cut => { break },
+            .Broken => {
+                let _ = m.speak(d, oihar.model.say(m.lang, "He perdido el hilo. Dímelo otra vez, por favor.", "I lost the thread. Please tell me again."), m.lang)
+                break
+            },
+        }
+        let calls: Vec<oihar.acts.Call> = []
+        let wrong = ""
+        match oihar.acts.calls(text) { .Ok(c) => { calls = c }, .Err(e) => { wrong = e } }
+        if calls.len() == 0 && wrong.is_empty() {
+            if acted || reminded || text.len() > 140 || !oihar.acts.only_talk(text) { break }
+            // It promised to act and called nothing.
+            reminded = true
+            m.tell("<|im_end|>\n<|im_start|>user\n[Nothing was done, because no function was called. Call it now, or say plainly that you cannot do it.]<|im_end|>\n", true)
+            continue
+        }
+        acted = true
+        m.tell("<|im_end|>\n<|im_start|>user", true)
+        if !wrong.is_empty() { m.reply("Not done: $wrong") }
+        let end = ""
+        for c in calls {
+            let skip = next is .Some(_) || !end.is_empty()
+            m.reply(if skip { "Not done: the user stopped before this." } else { m.perform(mut h, d, c, mut next, mut end) })
+        }
+        m.tell("\n[${tongue_note(m.lang)}]<|im_end|>\n", true)
+        if next is .Some(_) || d.turn.load(.Acquire) != m.turn || d.quit.load(.Acquire) { break }
+        if !end.is_empty() {
+            // Whether something was done is not left to the words of a model.
+            m.tell("<|im_start|>assistant\n<think>\n\n</think>\n\n", true)
+            m.tell(end, false)
+            let _ = m.speak(d, end, m.lang)
+            break
+        }
+    }
+    m.tell("<|im_end|>\n", true)
+    m.last = oihar.engine.Engine.now_ms()
+    next
+}
+
+priv fn Mind.reply(mut m: Mind, text: str) needs { oihar.engine.Engine } {
+    m.tell("\n<tool_response>\n", true)
+    m.tell(oihar.acts.result(text), false)
+    m.tell("\n</tool_response>", true)
+}
+
+/// Passes one call through the gate, and does it. `end` closes the turn with a fixed sentence.
+priv fn Mind.perform(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, c: oihar.acts.Call, mut next: Option<Job>, mut end: str) -> str needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let gate = oihar.acts.gate(c, m.said, m.read)
+    if gate is .Never { return "Not done: Oihar has no such function." }
+    let _ = d.signals.try_send(.Doing { name: c.name.clone() })
+    let plan = match h.prepare(c, d, m.turn) {
+        .Ok(p) => p,
+        .Err(e) => {
+            if oihar.acts.brings(c.name) { m.read = true }
+            let _ = d.signals.try_send(.Doing { name: "" })
+            return "Not done: $e"
+        },
+    }
+    if gate is .Ask {
+        match m.confirm(d, plan) {
+            .Yes => {},
+            .No { why, say } => {
+                end = say.clone()
+                let _ = d.signals.try_send(.Doing { name: "" })
+                return "Not done: $why"
+            },
+            .Other { job } => {
+                next = .Some(Job { text: job.text.clone(), lang: job.lang, turn: job.turn, sound: job.sound.clone() })
+                let _ = d.signals.try_send(.Doing { name: "" })
+                return "Not done: the user said something else instead."
+            },
+        }
+    }
+    let _ = d.signals.try_send(.Mood { mood: .Thinking })
+    let out = match h.act(plan, d, m.turn) { .Ok(t) => t, .Err(e) => {
+        if gate is .Ask { end = oihar.model.say(m.lang, "No ha salido bien. No puedo asegurarte que se haya hecho.", "It did not go well. I cannot say that it was done.") }
+        "Not done, or not known: $e"
+    } }
+    if oihar.acts.brings(c.name) { m.read = true }
+    let _ = d.signals.try_send(.Doing { name: "" })
+    out
+}
+
+@derive(Copy)
+pub struct Mode {
+    /// The language model is there.
+    pub think: bool
+    /// The voice of the owner is known. Without it nothing can be confirmed.
+    pub knows: bool
+    pub speaks: bool
+}
+
+pub fn mind(d: Desk, dir: str, ram_layers: i32, mode: Mode, at: oihar.hands.Places) needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     while !d.listen.load(.Acquire) {
         if d.quit.load(.Acquire) { return }
         oihar.engine.Engine.rest(100)
     }
-    let voice = oihar.engine.Engine.voice_open(dir)
-    let omni: u64 = if think { oihar.engine.Engine.omni_open(dir, ram_layers, 4096) } else { 0 }
-    let m = Mind { omni, voice, seq: 0, begun: false, pcm: Vec.filled(44100 * 40, 0.0f32), words: oihar.mend.Lexicon.load() }
-    let _ = d.signals.try_send(.Mind { ready: omni != 0 })
+    let voice: u64 = if mode.speaks { oihar.engine.Engine.voice_open(dir) } else { 0 }
+    let brain: u64 = if mode.think { oihar.engine.Engine.think_open(dir, ram_layers, 8192) } else { 0 }
+    if brain != 0 && oihar.engine.Engine.think_learn(brain, oihar.acts.system()) < 0 {
+        oihar.engine.Engine.think_close(brain)
+        brain = 0
+    }
+    let m = Mind { brain, voice, knows: mode.knows, pcm: Vec.filled(44100 * 40, 0.0f32), turn: 0, lang: .Es }
+    let h = oihar.hands.Hands.new(at)
+    m.tune(d, dir)
+    let _ = d.signals.try_send(.Mind { ready: brain != 0 })
+    // It takes seconds to start: better now than with the first request.
+    if brain != 0 && !h.warm() { let _ = d.signals.try_send(.Note { text: "pando is missing" }) }
+    let next: Option<Job> = .None
     while !d.quit.load(.Acquire) {
-        if d.jobs.try_recv() is .Ok(job) {
+        m.tune(d, dir)
+        let job = std.mem.replace(mut next, .None)
+        if job is .None { job = d.jobs.try_recv().ok() }
+        if job is .Some(j) {
             // Only the newest phrase matters.
-            if d.turn.load(.Acquire) != job.turn { continue }
-            if !job.last {
-                let _ = m.answer(d, dir, job)
-                continue
-            }
+            if d.turn.load(.Acquire) != j.turn { continue }
             let _ = d.signals.try_send(.Mood { mood: .Thinking })
-            let whole = m.answer(d, dir, job)
-            while whole && d.turn.load(.Acquire) == job.turn && oihar.engine.Engine.left_ms() > 0 { oihar.engine.Engine.rest(20) }
-            if d.turn.load(.Acquire) == job.turn {
+            next = m.answer(mut h, d, j)
+            if next is .Some(_) { continue }
+            while d.turn.load(.Acquire) == m.turn && oihar.engine.Engine.left_ms() > 0 { oihar.engine.Engine.rest(20) }
+            if d.turn.load(.Acquire) == m.turn {
                 d.busy.store(false, .Release)
                 d.open_until.store(oihar.engine.Engine.now_ms() + OPEN_MS, .Release)
                 let _ = d.signals.try_send(.Mood { mood: .Listening })
@@ -362,8 +622,7 @@ pub fn mind(d: Desk, dir: str, ram_layers: i32, think: bool) needs { oihar.engin
             oihar.engine.Engine.rest(20)
         }
     }
-    if m.omni != 0 {
-        if m.begun { oihar.engine.Engine.omni_end(m.omni) }
-        oihar.engine.Engine.omni_close(m.omni)
-    }
+    oihar.hands.Hands.close(move h)
+    if m.hearing != 0 { oihar.engine.Engine.hearing_close(m.hearing) }
+    if m.brain != 0 { oihar.engine.Engine.think_close(m.brain) }
 }

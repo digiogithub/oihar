@@ -28,7 +28,7 @@ screen, acts on the desktop, and runs locally as one Blood binary.
 
 | # | Question | Proposal |
 |---|---|---|
-| Q1 | MiniCPM-o speaks Spanish badly and drops some accents. Which part speaks? | MiniCPM-o listens, sees and thinks; Supertonic speaks both languages, after accent correction |
+| Q1 | MiniCPM-o speaks Spanish badly and drops some accents. Which part speaks? | Supertonic speaks both languages. Since M4 the model reads what the recogniser wrote and keeps its accents ([ADR 0003](adr/0003-text-mind-tools-and-safety-gate.md)); hearing the sound too is an option |
 | Q2 | Which voice for Spanish and English output? | Supertonic 3 first; compare by ear with others. Check the weight licence |
 | Q3 | Overlay: patch Blood's `ui` package or write our own layer-shell host? | Own small host, reusing the PIPS design |
 | Q4 | Licence | MIT, as in PIPS (assumed) |

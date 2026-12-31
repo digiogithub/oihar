@@ -1,7 +1,8 @@
 # 0002: Voice pipeline
 
 Date: 2026-12-31. Status: accepted. The speaker threshold still has to be tried with
-somebody else in the room.
+somebody else in the room. The mind's use of audio and `mend` were replaced by
+[0003](0003-text-mind-tools-and-safety-gate.md).
 
 ## Decision
 
