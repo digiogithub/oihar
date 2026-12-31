@@ -1,0 +1,137 @@
+/// What the interface shows, and the signals that change it.
+///
+/// The voice and agent core will send `Signal`s. Until it exists, the demonstration does.
+namespace oihar.model
+
+@derive(Copy, Eq)
+pub enum Lang { Es, En }
+
+/// Picks the text for the language of the interface.
+pub fn say(l: Lang, es: str, en: str) -> str { if l is .Es { es.clone() } else { en.clone() } }
+
+pub struct Turn {
+    pub mine: bool
+    pub lang: Lang
+    pub text: str
+}
+
+@derive(Copy, Eq)
+pub enum Work { Busy, Waiting, Done, Quiet }
+
+pub struct Agent {
+    pub name: str
+    pub detail: str
+    pub work: Work
+}
+
+/// An action that waits for the person to say a number.
+pub struct Ask {
+    pub title: str
+    pub note: str
+    pub number: str
+    pub steps: Vec<str>
+}
+
+pub enum Signal {
+    Mood { mood: oihar.creature.Mood }
+    /// Words recognised so far.
+    Hearing { text: str }
+    Heard { lang: Lang, text: str }
+    Said { lang: Lang, text: str }
+    Confirm { ask: Ask }
+    Settled
+    Agents { list: Vec<Agent> }
+}
+
+@derive(Copy, Eq)
+pub enum Tab { Talk, Agents, Look }
+
+@derive(Copy, Eq)
+pub enum Act {
+    Close
+    Drag
+    Open { tab: Tab }
+    Shape { form: oihar.creature.Form }
+    Colour { i: u64 }
+    Size
+    Speak { lang: Lang }
+    Calm
+    Home
+    Demo
+    Cancel
+    Quit
+}
+
+pub const COLOURS: [u32; 6] = [0xA9D86E, 0xE58A6B, 0xF2C14E, 0x8CC3E0, 0xC9A7E8, 0xF3EBD8]
+
+pub struct Settings {
+    pub form: oihar.creature.Form = .Frond
+    pub colour: u64 = 0
+    /// 1 is a body 200 logical pixels wide.
+    pub size: f64 = 0.8
+    pub lang: Lang = .En
+    /// Reduced motion.
+    pub calm: bool = false
+    pub output: str = ""
+    /// Feet, relative to the output. Negative: not placed yet.
+    pub x: f64 = -1.0
+    pub y: f64 = -1.0
+}
+
+pub const SIZE_MIN: f64 = 0.4
+pub const SIZE_MAX: f64 = 1.4
+
+pub fn Settings.rgb(s: Settings) -> u32 { COLOURS[std.num.min(s.colour, 5)] }
+
+pub struct State {
+    pub set: Settings
+    pub mood: oihar.creature.Mood = .Resting
+    pub turns: Vec<Turn>
+    pub hearing: str = ""
+    pub agents: Vec<Agent>
+    pub ask: Option<Ask> = .None
+    /// What the bubble beside the creature says, and until when.
+    pub bubble: str = ""
+    pub bubble_until: u64 = 0
+    pub tab: Tab = .Talk
+    /// False while no microphone is connected.
+    pub mic: bool = false
+    pub scroll: f64 = 0.0
+}
+
+pub fn State.new(move set: Settings) -> State { State { set: move set, turns: [], agents: [] } }
+
+/// Long enough to read at an easy pace.
+pub fn reading_ms(text: str) -> u64 { std.num.clamp(1600 + text.len() * 62, 2600, 12000) }
+
+pub fn State.apply(mut s: State, move sig: Signal, now: u64) {
+    match move sig {
+        .Mood { mood } => { s.mood = mood },
+        .Hearing { text } => { s.hearing = move text },
+        .Heard { lang, text } => {
+            s.hearing = ""
+            s.scroll = 0.0
+            s.turns.push(Turn { mine: true, lang, text: move text })
+        },
+        .Said { lang, text } => {
+            s.bubble_until = now + reading_ms(text)
+            s.bubble = text.clone()
+            s.scroll = 0.0
+            s.turns.push(Turn { mine: false, lang, text: move text })
+        },
+        .Confirm { ask } => { s.ask = .Some(move ask) },
+        .Settled => { s.ask = .None },
+        .Agents { list } => { s.agents = move list },
+    }
+    // The transcript lives in memory only and stays short.
+    if s.turns.len() > 200 { let _ = try s.turns.remove(0) }
+}
+
+/// Lets time pass. True when something visible changed.
+pub fn State.tick(mut s: State, now: u64) -> bool {
+    if !s.bubble.is_empty() && now >= s.bubble_until {
+        s.bubble = ""
+        return true
+    }
+    false
+}

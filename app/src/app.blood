@@ -1,0 +1,570 @@
+/// The running program: surfaces, input and the clock.
+namespace oihar.app
+
+/// A surface on screen and the canvas that feeds it.
+priv struct Surf {
+    id: i32
+    w: f64
+    h: f64
+    scale: f64
+    /// The compositor has given it a size.
+    up: bool = false
+    /// A frame was sent and has not been shown yet.
+    waiting: bool = false
+    sent: u64 = 0
+    dirty: bool = true
+    ui: oihar.ui.Ui
+    /// Finished picture of the parts that do not move.
+    still: Vec<u8>
+}
+
+priv struct Out { slot: i32, x: f64, y: f64, w: f64, h: f64, name: str }
+
+priv struct App {
+    s: oihar.model.State
+    f: oihar.draw.Fonts
+    pose: oihar.creature.Pose
+    /// One slot for each of PAL, WIN, BUBBLE and CARD. A closed one has id -1.
+    sf: Vec<Surf>
+    outs: Vec<Out>
+    /// Index in `outs` of the one that the creature lives on.
+    out: u64 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    /// Where the feet were when the button went down.
+    from_x: f64 = 0.0
+    from_y: f64 = 0.0
+    scale: f64 = 1.0
+    /// Last pointer position, local to its surface.
+    mx: f64 = 0.0
+    my: f64 = 0.0
+    grab: Option<(f64, f64)> = .None
+    dragged: bool = false
+    sliding: bool = false
+    step: Option<u64> = .None
+    step_at: u64 = 0
+    agents_at: u64 = 0
+    quit: bool = false
+}
+
+priv const PAL: u64 = 0
+priv const WIN: u64 = 1
+priv const BUBBLE: u64 = 2
+priv const CARD: u64 = 3
+
+// Canvas around the creature, in units of its size: room for the rings.
+priv const PAL_W: f64 = 272.0
+priv const PAL_H: f64 = 348.0
+priv const PAL_FEET: f64 = 262.0
+
+priv fn blank() -> Surf fails { svg.Error } {
+    Surf { id: 0 - 1, w: 1.0, h: 1.0, scale: 1.0, ui: oihar.ui.Ui.new(1.0, 1.0, 1.0)?, still: [] }
+}
+
+priv fn App.has(a: App, i: u64) -> bool { a.sf[i].id >= 0 }
+
+priv fn App.is(a: App, i: u64, id: i32) -> bool { a.sf[i].id >= 0 && a.sf[i].id == id }
+
+/// Puts a new surface in slot `i`. `inset` is the border that lets clicks through.
+priv fn App.adopt(mut a: App, i: u64, id: i32, w: f64, h: f64, inset: f64) needs { oihar.native.Shell } {
+    if id < 0 { return }
+    let ui = oihar.ui.Ui.new(w, h, a.scale) ?? {
+        oihar.native.Shell.close(id)
+        return
+    }
+    a.sf[i] = Surf { id, w, h, scale: a.scale, ui: move ui, still: [] }
+    let b = inset.to_i32()
+    oihar.native.Shell.input(id, [b, b, w.to_i32() - 2 * b, h.to_i32() - 2 * b])
+}
+
+priv fn App.shut(mut a: App, i: u64) needs { oihar.native.Shell } {
+    if a.sf[i].id < 0 { return }
+    oihar.native.Shell.close(a.sf[i].id)
+    a.sf[i].id = 0 - 1
+    a.sf[i].up = false
+    a.sf[i].still = []
+}
+
+/// Ready to take a frame. Without a monitor no frame is ever confirmed, so do not wait for ever.
+priv fn Surf.free(s: Surf, now: u64) -> bool { s.up && (!s.waiting || now > s.sent + 120) }
+
+priv fn Surf.show(mut s: Surf, now: u64) needs { oihar.native.Shell } {
+    let c = s.ui.c.canvas.width.to_i32()
+    let h = s.ui.c.canvas.height.to_i32()
+    if oihar.native.Shell.present(s.id, s.ui.c.canvas.pixels, c, h) {
+        s.waiting = true
+        s.sent = now
+        s.dirty = false
+    }
+}
+
+/// Keeps the finished picture, to draw only the moving part on top of it later.
+priv fn Surf.keep(mut s: Surf) {
+    s.still.clear()
+    s.still.append_copy(s.ui.c.canvas.pixels)
+}
+
+priv fn Surf.recall(mut s: Surf) {
+    s.ui.c.canvas.pixels.clear()
+    s.ui.c.canvas.pixels.append_copy(s.still)
+}
+
+priv fn App.read_outputs(mut a: App) needs { oihar.native.Shell } {
+    let before = if a.out < a.outs.len() { a.outs[a.out].name.clone() } else { a.s.set.output.clone() }
+    a.outs.clear()
+    for i in 0..8i32 {
+        let r: [i32; 4] = [0, 0, 0, 0]
+        let name = Vec.filled<u8>(64, 0)
+        if !oihar.native.Shell.output(i, mut r, mut name) { continue }
+        let end = name.find_index({ b => b == 0 }) ?? 63
+        let text = std.text.from_utf8_slice(name.view_of()[0..end]) ?? ""
+        a.outs.push(Out { slot: i, x: r[0].to_f64(), y: r[1].to_f64(), w: r[2].to_f64(), h: r[3].to_f64(), name: move text })
+    }
+    a.out = 0
+    for i in 0..a.outs.len() { if a.outs[i].name == before { a.out = i } }
+}
+
+priv fn App.bounds(a: App) -> (f64, f64) {
+    if a.out < a.outs.len() { (a.outs[a.out].w, a.outs[a.out].h) } else { (1280.0, 800.0) }
+}
+
+/// Keeps the whole body on the screen.
+priv fn App.settle(mut a: App) {
+    let b = a.bounds()
+    let side = 80.0 * a.s.set.size
+    let tall = 206.0 * a.s.set.size
+    a.x = std.num.clamp(a.x, side, std.num.max(b.0 - side, side))
+    a.y = std.num.clamp(a.y, tall, std.num.max(b.1, tall))
+}
+
+priv fn App.go_home(mut a: App) {
+    let b = a.bounds()
+    a.x = b.0 - 150.0
+    a.y = b.1 - 72.0
+    a.settle()
+}
+
+priv fn round(v: f64) -> i32 { std.f64.floor(v + 0.5).to_i32() }
+
+priv fn App.pal_corner(a: App) -> (i32, i32) {
+    let k = a.s.set.size
+    (round(a.x - PAL_W * 0.5 * k), round(a.y - PAL_FEET * k))
+}
+
+priv fn App.open_pal(mut a: App) needs { oihar.native.Shell } {
+    if a.has(PAL) || a.outs.len() == 0 { return }
+    let k = a.s.set.size
+    let w = std.f64.ceil(PAL_W * k)
+    let h = std.f64.ceil(PAL_H * k)
+    let at = a.pal_corner()
+    a.adopt(PAL, oihar.native.Shell.overlay(a.outs[a.out].slot, w.to_i32(), h.to_i32(), at.0, at.1, false), w, h, 0.0)
+    if a.has(PAL) { oihar.native.Shell.input(a.sf[PAL].id, oihar.creature.touch(a.s.set.form, PAL_W * 0.5 * k, PAL_FEET * k, k)) }
+}
+
+/// Where a card of this size goes: beside the head, on the side with more room.
+priv fn App.beside(a: App, w: f64, h: f64) -> (i32, i32) {
+    let b = a.bounds()
+    let k = a.s.set.size
+    let inset = oihar.ui.INSET
+    let x = if a.x > b.0 * 0.5 { a.x - 112.0 * k - w + inset } else { a.x + 112.0 * k - inset }
+    let y = a.y - 206.0 * k - inset
+    (round(std.num.clamp(x, 0.0 - inset, b.0 - w + inset)), round(std.num.clamp(y, 0.0, std.num.max(b.1 - h, 0.0))))
+}
+
+priv fn App.open_window(mut a: App) needs { oihar.native.Shell } {
+    if a.has(WIN) { return }
+    let w = oihar.ui.WIN_W + 2.0 * oihar.ui.INSET
+    let h = oihar.ui.WIN_H + 2.0 * oihar.ui.INSET
+    a.adopt(WIN, oihar.native.Shell.window(w.to_i32(), h.to_i32(), oihar.ui.INSET.to_i32(), c"Oihar"), w, h, oihar.ui.INSET)
+    if a.has(WIN) {
+        // The creature moves into the window while it is open.
+        a.shut(PAL)
+        a.shut(BUBBLE)
+    }
+}
+
+/// Opens, replaces and closes surfaces so that they match the state.
+priv fn App.arrange(mut a: App) needs { oihar.native.Shell } {
+    if !a.has(WIN) { a.open_pal() }
+    let talk = !a.has(WIN) && a.outs.len() > 0 && !a.s.bubble.is_empty()
+    if !talk { a.shut(BUBBLE) }
+    if talk && !a.has(BUBBLE) {
+        let size = oihar.ui.bubble_size(mut a.f, a.s.bubble)
+        let at = a.beside(size.0, size.1)
+        a.adopt(BUBBLE, oihar.native.Shell.overlay(a.outs[a.out].slot, size.0.to_i32(), size.1.to_i32(), at.0, at.1, false), size.0, size.1, oihar.ui.INSET)
+    }
+    let tall = if a.s.ask is .Some(q) { oihar.ui.ask_height(q) + 2.0 * oihar.ui.INSET } else { 0.0 }
+    if tall == 0.0 { a.shut(CARD) }
+    if tall > 0.0 && !a.has(CARD) && a.outs.len() > 0 {
+        let w = oihar.ui.ASK_W + 2.0 * oihar.ui.INSET
+        let b = a.bounds()
+        let at = if !a.has(WIN) { a.beside(w, tall) } else { (round((b.0 - w) * 0.5), round((b.1 - tall) * 0.5)) }
+        a.adopt(CARD, oihar.native.Shell.overlay(a.outs[a.out].slot, w.to_i32(), tall.to_i32(), at.0, at.1, true), w, tall, oihar.ui.INSET)
+    }
+}
+
+priv fn App.place_all(mut a: App) needs { oihar.native.Shell } {
+    let at = a.pal_corner()
+    if a.has(PAL) { oihar.native.Shell.place(a.sf[PAL].id, at.0, at.1) }
+    for i in [BUBBLE, CARD] {
+        if a.has(i) && !(i == CARD && a.has(WIN)) {
+            let b = a.beside(a.sf[i].w, a.sf[i].h)
+            oihar.native.Shell.place(a.sf[i].id, b.0, b.1)
+            a.sf[i].dirty = true
+        }
+    }
+}
+
+priv fn App.remember(mut a: App) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    a.s.set.x = a.x
+    a.s.set.y = a.y
+    if a.out < a.outs.len() { a.s.set.output = a.outs[a.out].name.clone() }
+    oihar.settings.save(a.s.set)
+}
+
+priv fn App.redraw(mut a: App) { a.sf[WIN].dirty = true }
+
+priv fn App.send(mut a: App, move sig: oihar.model.Signal, now: u64) needs { oihar.native.Shell } {
+    let said = sig is .Said { .. }
+    a.s.apply(move sig, now)
+    a.pose.mood = a.s.mood
+    // A new sentence has another size: start its bubble again.
+    if said { a.shut(BUBBLE) }
+    a.redraw()
+}
+
+priv fn App.stop_story(mut a: App, now: u64) needs { oihar.native.Shell } {
+    if a.step is .None { return }
+    a.step = .None
+    a.s.hearing = ""
+    a.send(.Settled, now)
+    a.send(.Mood { mood: .Resting }, now)
+}
+
+priv fn App.act(mut a: App, act: oihar.model.Act, now: u64) needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    match act {
+        .Close => {
+            a.shut(WIN)
+            a.remember()
+        },
+        .Drag => { oihar.native.Shell.drag_window(a.sf[WIN].id) },
+        .Open { tab } => {
+            if a.s.tab != tab { a.s.scroll = 0.0 }
+            a.s.tab = tab
+            a.agents_at = 0
+            a.open_window()
+        },
+        .Shape { form } => {
+            a.s.set.form = form
+            a.remember()
+        },
+        .Colour { i } => {
+            a.s.set.colour = i
+            a.remember()
+        },
+        .Size => {},
+        .Speak { lang } => {
+            a.s.set.lang = lang
+            a.remember()
+        },
+        .Calm => {
+            a.s.set.calm = !a.s.set.calm
+            a.pose.still = a.s.set.calm
+            a.remember()
+        },
+        .Home => {
+            a.go_home()
+            a.remember()
+        },
+        .Demo => {
+            a.s.turns.clear()
+            a.step = .Some(0)
+            a.step_at = now
+        },
+        .Cancel => a.stop_story(now),
+        .Quit => { a.quit = true },
+    }
+    a.redraw()
+}
+
+priv fn App.slide(mut a: App, x: f64) {
+    for h in a.sf[WIN].ui.hits {
+        if h.act is .Size {
+            let v = std.num.clamp((x - h.x) / h.w, 0.0, 1.0)
+            a.s.set.size = oihar.model.SIZE_MIN + v * (oihar.model.SIZE_MAX - oihar.model.SIZE_MIN)
+        }
+    }
+    a.redraw()
+}
+
+priv fn App.key(mut a: App, id: i32, key: i32, mods: i32, now: u64) needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let t = if a.is(CARD, id) { CARD } else { WIN }
+    if key == 1 {
+        a.act(if t == CARD { .Cancel } else { .Close }, now)
+        return
+    }
+    let n = a.sf[t].ui.hits.len()
+    if n == 0 { return }
+    if key == 15 {
+        // Tab walks the controls; the areas that only drag the window do not count.
+        let back = mods % 2 == 1
+        let i: u64 = a.sf[t].ui.focus ?? (if back { 0 } else { n - 1 })
+        for _k in 0..n {
+            i = if back { (i + n - 1) % n } else { (i + 1) % n }
+            if !(a.sf[t].ui.hits[i].act is .Drag) { break }
+        }
+        a.sf[t].ui.focus = .Some(i)
+        a.sf[t].dirty = true
+    }
+    let chosen: Option<oihar.model.Act> = .None
+    if a.sf[t].ui.focus is .Some(i) { if i < n { chosen = .Some(a.sf[t].ui.hits[i].act) } }
+    let .Some(act) = chosen else { return }
+    if key == 28 || key == 57 { a.act(act, now) }
+    if act is .Size && (key == 105 || key == 106) {
+        let d = if key == 105 { 0.0 - 0.05 } else { 0.05 }
+        a.s.set.size = std.num.clamp(a.s.set.size + d, oihar.model.SIZE_MIN, oihar.model.SIZE_MAX)
+        a.redraw()
+    }
+}
+
+/// Puts the feet under the hand. True when that moved them.
+priv fn App.follow(mut a: App) -> bool {
+    if a.grab is .Some(g) {
+        // While a button is held the compositor keeps the surface origin it had at the press
+        // (checked on COSMIC), so positions add to where the feet were then, not to where they are.
+        let x = a.from_x + a.mx - g.0
+        let y = a.from_y + a.my - g.1
+        let moved = x != a.x || y != a.y
+        a.x = x
+        a.y = y
+        return moved
+    }
+    return false
+}
+
+priv fn App.release_pal(mut a: App, now: u64, right: bool) needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let held = a.grab is .Some(_)
+    if a.dragged { let _ = a.follow() }
+    a.grab = .None
+    if !held { return }
+    if !a.dragged {
+        a.act(.Open { tab: if right { .Look } else { .Talk } }, now)
+        return
+    }
+    // Dropped over another screen: move there.
+    if a.out < a.outs.len() {
+        let gx = a.outs[a.out].x + a.x
+        let gy = a.outs[a.out].y + a.y - 60.0
+        for i in 0..a.outs.len() {
+            let o = a.outs[i]
+            if i != a.out && gx >= o.x && gx < o.x + o.w && gy >= o.y && gy < o.y + o.h {
+                a.x = gx - o.x
+                a.y = gy + 60.0 - o.y
+                a.out = i
+                a.shut(PAL)
+                a.shut(BUBBLE)
+                break
+            }
+        }
+    }
+    a.settle()
+    a.place_all()
+    a.remember()
+}
+
+/// Surface bookkeeping: size given, frame shown, new scale.
+priv fn App.note(mut a: App, i: u64, e: oihar.native.Event) {
+    if e.kind == oihar.native.CONFIGURE { a.sf[i].up = true; a.sf[i].dirty = true }
+    if e.kind == oihar.native.FRAME { a.sf[i].waiting = false }
+    if e.kind == oihar.native.SCALE {
+        let scale = e.a.to_f64() / 120.0
+        if scale != a.sf[i].scale && scale > 0.2 {
+            let ui = oihar.ui.Ui.new(a.sf[i].w, a.sf[i].h, scale) ?? { return }
+            a.sf[i].ui = move ui
+            a.sf[i].still = []
+            a.sf[i].scale = scale
+            a.sf[i].dirty = true
+        }
+        a.scale = scale
+    }
+}
+
+priv fn App.hover(mut a: App, i: u64, x: f64, y: f64) {
+    let was = a.sf[i].ui.hot
+    let now: Option<oihar.model.Act> = if a.sf[i].ui.find(x, y) is .Some(h) { .Some(h.act) } else { .None }
+    a.sf[i].ui.hot = now
+    if was != now { a.sf[i].dirty = true }
+}
+
+priv fn App.event(mut a: App, e: oihar.native.Event, now: u64) needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let id = e.surface.to_i32()
+    let k = e.kind
+    if k == oihar.native.OUTPUTS {
+        a.read_outputs()
+        a.settle()
+        a.shut(PAL)
+        a.shut(BUBBLE)
+        a.shut(CARD)
+        return
+    }
+    let i: u64 = 0
+    while i < 4 && !a.is(i, id) { i += 1 }
+    if i == 4 { return }
+    a.note(i, e)
+    let on_pal = i == PAL
+    if k == oihar.native.MOTION {
+        a.mx = e.x.to_f64()
+        a.my = e.y.to_f64()
+        if a.sliding { a.slide(a.mx) } else if !on_pal { a.hover(i, a.mx, a.my) }
+        if a.grab is .Some(g) {
+            let dx = a.mx - g.0
+            let dy = a.my - g.1
+            if dx * dx + dy * dy > 16.0 { a.dragged = true }
+        }
+    }
+    if k == oihar.native.LEAVE && !on_pal { a.hover(i, 0.0 - 1.0, 0.0 - 1.0) }
+    if k == oihar.native.PRESS {
+        if on_pal {
+            a.grab = .Some((a.mx, a.my))
+            a.from_x = a.x
+            a.from_y = a.y
+            a.dragged = false
+        } else {
+            if a.sf[i].ui.find(a.mx, a.my) is .Some(h) {
+                if h.act is .Size { a.sliding = true; a.slide(a.mx) }
+                a.act(h.act, now)
+            }
+        }
+    }
+    if k == oihar.native.RELEASE {
+        if on_pal { a.release_pal(now, e.a == 273) }
+        if a.sliding { a.sliding = false; a.remember() }
+    }
+    if k == oihar.native.SCROLL && i == WIN {
+        let talk = a.s.tab is .Talk
+        a.s.scroll = std.num.clamp(a.s.scroll + (if talk { 0.0 - e.y.to_f64() } else { e.y.to_f64() }) * 2.0, 0.0, 20000.0)
+        a.redraw()
+    }
+    if k == oihar.native.KEY { a.key(id, e.a, e.b, now) }
+    if k == oihar.native.CLOSE {
+        // Overlays close by themselves when, for example, their screen is gone.
+        if i == WIN { a.act(.Close, now) } else { a.shut(i) }
+    }
+}
+
+priv fn App.paint(mut a: App, now: u64) needs { oihar.native.Shell } {
+    let k = a.s.set.size
+    let ready = a.sf[PAL].free(now)
+    if ready && a.dragged && a.follow() { a.place_all() }
+    if ready {
+        a.sf[PAL].ui.c.clear()
+        oihar.creature.draw(mut a.sf[PAL].ui.c, a.s.set.form, a.s.set.rgb(), a.pose, PAL_W * 0.5 * k, PAL_FEET * k, k)
+        a.sf[PAL].show(now)
+    }
+    if a.sf[WIN].free(now) {
+        if a.sf[WIN].dirty || a.sf[WIN].still.len() == 0 {
+            oihar.ui.window(mut a.sf[WIN].ui, mut a.f, a.s)
+            a.sf[WIN].keep()
+        } else { a.sf[WIN].recall() }
+        oihar.ui.side(mut a.sf[WIN].ui, mut a.f, a.s, a.pose)
+        a.sf[WIN].show(now)
+    }
+    if a.sf[BUBBLE].dirty && a.sf[BUBBLE].free(now) {
+        oihar.ui.bubble(mut a.sf[BUBBLE].ui, mut a.f, a.s.bubble)
+        a.sf[BUBBLE].show(now)
+    }
+    if a.sf[CARD].dirty && a.sf[CARD].free(now) {
+        if a.s.ask is .Some(q) { oihar.ui.ask(mut a.sf[CARD].ui, mut a.f, q, a.s.set.lang) }
+        a.sf[CARD].show(now)
+    }
+}
+
+/// Runs until the person quits. `demo` starts the demonstration at once.
+pub fn run(demo: bool) -> u8 needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let code = oihar.native.Shell.open()
+    if code != 0 {
+        std.sys.Stdio.eprintln(if code == 0 - 1 { "oihar: no Wayland session found." } else { "oihar: this compositor lacks the layer shell, which Oihar needs." })
+        return 1
+    }
+    if !oihar.native.Shell.first() {
+        std.sys.Stdio.eprintln("oihar: already running.")
+        return 1
+    }
+    let fonts = oihar.draw.Fonts.load() ?? {
+        std.sys.Stdio.eprintln("oihar: the built-in font is damaged.")
+        return 1
+    }
+    let set = oihar.settings.load()
+    let slots: Vec<Surf> = []
+    for _i in 0..4u64 { slots.push(blank() ?? { return 1 }) }
+    let a = App { sf: move slots, s: oihar.model.State.new(move set), f: move fonts, pose: oihar.creature.Pose.new(), outs: [] }
+    a.pose.still = a.s.set.calm
+    a.read_outputs()
+    a.x = a.s.set.x
+    a.y = a.s.set.y
+    if a.x < 0.0 { a.go_home() } else { a.settle() }
+    let last = oihar.native.Shell.now_ms()
+    if demo {
+        a.step = .Some(0)
+        a.step_at = last
+    }
+    let glance: u64 = 0
+    let size = a.s.set.size
+    while !a.quit {
+        let busy = a.pose.lively() || a.sliding || a.grab is .Some(_)
+        let pace: u64 = if busy { 16 } else if a.has(WIN) { 33 } else if a.s.set.calm { 200 } else { 66 }
+        let t = oihar.native.Shell.now_ms()
+        let rest = if t >= last + pace { 0 } else { last + pace - t }
+        if !oihar.native.Shell.wait(rest.to_i32()) {
+            std.sys.Stdio.eprintln("oihar: the Wayland session ended.")
+            return 1
+        }
+        let now = oihar.native.Shell.now_ms()
+        let e = oihar.native.Event {}
+        while oihar.native.Shell.next(mut e) { a.event(e, now) }
+        if now < last + pace { continue }
+
+        if a.step is .Some(i) {
+            let done = false
+            if oihar.story.step(i) is .Some(s) {
+                if now >= a.step_at + s.0 {
+                    let part = move s
+                    a.send(move part.1, now)
+                    a.step = .Some(i + 1)
+                    a.step_at = now
+                }
+            } else { done = true }
+            if done { a.step = .None }
+        }
+        if a.has(WIN) && a.s.tab is .Agents && now >= a.agents_at {
+            a.agents_at = now + 3000
+            if oihar.agents.list() is .Some(l) { a.send(.Agents { list: move l }, now) }
+        }
+        if a.s.tick(now) { a.redraw() }
+        if a.s.set.size != size {
+            size = a.s.set.size
+            a.settle()
+            a.shut(PAL)
+        }
+
+        // The eye wanders; when it speaks, it looks at what it says.
+        if now >= glance {
+            glance = now + 1400 + (now * 7919) % 2600
+            let r = (now * 104729) % 1000
+            a.pose.want_x = (r % 100).to_f64() / 50.0 - 1.0
+            a.pose.want_y = (r / 10).to_f64() / 100.0 - 0.5
+        }
+        if a.mood_is_talk() {
+            a.pose.want_x = if a.has(WIN) { 1.0 } else if a.x > a.bounds().0 * 0.5 { 0.0 - 1.0 } else { 1.0 }
+            a.pose.want_y = 0.0
+        }
+        a.pose.step(std.num.min((now - last).to_f64() / 1000.0, 0.1))
+        last = now
+        a.arrange()
+        a.paint(now)
+    }
+    a.remember()
+    0
+}
+
+priv fn App.mood_is_talk(a: App) -> bool { a.s.mood is .Speaking | .Listening }

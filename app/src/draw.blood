@@ -1,0 +1,233 @@
+/// Painting on a CPU canvas in logical pixels: shapes, soft shadows and text.
+namespace oihar.draw
+
+pub enum Weight { Regular, Bold }
+
+/// The built-in faces. Parsing them is the slow part, so one value serves every painter.
+pub struct Fonts {
+    priv store: text.font.Store
+    priv ids: Vec<text.font.FaceId>
+    priv scratch: text.font.Scratch
+}
+
+pub fn Fonts.load() -> Fonts needs { oihar.native.Shell } fails { text.font.Error } {
+    let store = text.font.Store.new()
+    let ids: Vec<text.font.FaceId> = []
+    for which in 0..2i32 {
+        let none: Vec<u8> = []
+        let size = oihar.native.Shell.font(which, mut none)
+        let bytes = Vec.filled<u8>(size, 0)
+        oihar.native.Shell.font(which, mut bytes)
+        ids.push(store.insert(move bytes)?)
+    }
+    Fonts { store: move store, ids: move ids, scratch: text.font.Scratch.new() }
+}
+
+/// A canvas and what is needed to fill it. `scale` turns logical into device pixels.
+pub struct Painter {
+    pub canvas: svg.Canvas
+    pub scale: f64
+    /// Applied before `scale`; the creature uses it to breathe and lean.
+    pub at: svg.Transform
+    pub path: svg.PathBuf
+    priv raster: svg.RasterScratch
+}
+
+/// Device pixels that cover `n` logical ones.
+pub fn device(n: f64, scale: f64) -> u64 { std.f64.ceil(n * scale - 0.001).to_u64() }
+
+pub fn Painter.new(w: f64, h: f64, scale: f64) -> Painter fails { svg.Error } {
+    let pw = device(w, scale)
+    let ph = device(h, scale)
+    Painter {
+        canvas: svg.canvas_try_new(pw, ph)?
+        scale
+        at: svg.tf_identity()
+        path: svg.path_buf_new(512)
+        raster: svg.raster_scratch_new(pw, ph)
+    }
+}
+
+pub fn Painter.clear(mut p: Painter) {
+    svg.canvas_clear(mut p.canvas, 0)
+    p.at = svg.tf_identity()
+}
+
+priv fn premul(rgb: u32, alpha: f64) -> u32 {
+    let c = svg.rgba(((rgb >> 16) & 255).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), 255)
+    svg.pack_premul(c, alpha)
+}
+
+/// Mixes two 0xRRGGBB colours: 0 gives `a` and 1 gives `b`.
+pub fn mix(a: u32, b: u32, t: f64) -> u32 {
+    let out: u32 = 0
+    for k in 0..3u32 {
+        let sh = k * 8
+        let x = ((a >> sh) & 255).to_f64()
+        let y = ((b >> sh) & 255).to_f64()
+        out = out | (std.num.clamp(x + (y - x) * t + 0.5, 0.0, 255.0).to_u32() << sh)
+    }
+    out
+}
+
+/// Fills the current path and forgets it.
+pub fn Painter.fill(mut p: Painter, rgb: u32, alpha: f64) {
+    p.fill_rule(rgb, alpha, .NonZero)
+}
+
+pub fn Painter.fill_rule(mut p: Painter, rgb: u32, alpha: f64, rule: svg.FillRule) {
+    let tf = svg.tf_mul(svg.tf_scale(p.scale, p.scale), p.at)
+    if alpha > 0.002 { svg.raster_fill_solid(mut p.canvas, p.path, tf, rule, premul(rgb, alpha), mut p.raster) }
+    p.path.clear()
+}
+
+pub fn Painter.rect(mut p: Painter, x: f64, y: f64, w: f64, h: f64, r: f64, rgb: u32, alpha: f64 = 1.0) {
+    svg.build_rect_path(mut p.path, x, y, w, h, r, r)
+    p.fill(rgb, alpha)
+}
+
+/// The outline of a rounded rectangle, drawn inside its edge.
+pub fn Painter.frame(mut p: Painter, x: f64, y: f64, w: f64, h: f64, r: f64, line: f64, rgb: u32, alpha: f64 = 1.0) {
+    let inner = svg.path_buf_new(16)
+    svg.build_rect_path(mut inner, x + line, y + line, w - 2.0 * line, h - 2.0 * line, r - line, r - line)
+    svg.build_rect_path(mut p.path, x, y, w, h, r, r)
+    p.path.cmds.append_copy(inner.cmds)
+    p.fill_rule(rgb, alpha, .EvenOdd)
+}
+
+pub fn Painter.disc(mut p: Painter, x: f64, y: f64, r: f64, rgb: u32, alpha: f64 = 1.0) {
+    svg.build_ellipse_path(mut p.path, x, y, r, r)
+    p.fill(rgb, alpha)
+}
+
+pub fn Painter.oval(mut p: Painter, x: f64, y: f64, rx: f64, ry: f64, rgb: u32, alpha: f64 = 1.0) {
+    svg.build_ellipse_path(mut p.path, x, y, rx, ry)
+    p.fill(rgb, alpha)
+}
+
+pub fn Painter.ring(mut p: Painter, x: f64, y: f64, r: f64, line: f64, rgb: u32, alpha: f64 = 1.0) {
+    if r <= line { return }
+    let inner = svg.path_buf_new(8)
+    svg.build_ellipse_path(mut inner, x, y, r - line, r - line)
+    svg.build_ellipse_path(mut p.path, x, y, r, r)
+    p.path.cmds.append_copy(inner.cmds)
+    p.fill_rule(rgb, alpha, .EvenOdd)
+}
+
+/// A straight line with round ends.
+pub fn Painter.line(mut p: Painter, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, rgb: u32, alpha: f64 = 1.0) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = std.num.max(std.f64.sqrt(dx * dx + dy * dy), 0.001)
+    let nx = 0.0 - dy / len * width * 0.5
+    let ny = dx / len * width * 0.5
+    p.path.clear()
+    p.path.move_to(x0 + nx, y0 + ny)
+    p.path.line_to(x1 + nx, y1 + ny)
+    p.path.line_to(x1 - nx, y1 - ny)
+    p.path.line_to(x0 - nx, y0 - ny)
+    p.path.close()
+    p.fill(rgb, alpha)
+    p.disc(x0, y0, width * 0.5, rgb, alpha)
+    p.disc(x1, y1, width * 0.5, rgb, alpha)
+}
+
+/// A soft shadow under a rounded rectangle, built from translucent layers.
+pub fn Painter.shadow(mut p: Painter, x: f64, y: f64, w: f64, h: f64, r: f64, reach: f64) {
+    let steps: u64 = 12
+    for i in 0..steps {
+        let t = 1.0 - i.to_f64() / steps.to_f64()
+        let g = reach * t * t * 1.25
+        p.rect(x - g, y - g + reach * 0.3, w + 2.0 * g, h + 2.0 * g, r + g, 0x14301F, 0.014)
+    }
+}
+
+priv struct Pen {
+    path: svg.PathBuf
+    x: f64
+    y: f64
+    k: f64
+}
+
+impl text.font.OutlineSink for Pen {
+    fn move_to(mut sink: Self, x: f32, y: f32) { sink.path.move_to(sink.x + x.to_f64() * sink.k, sink.y - y.to_f64() * sink.k) }
+    fn line_to(mut sink: Self, x: f32, y: f32) { sink.path.line_to(sink.x + x.to_f64() * sink.k, sink.y - y.to_f64() * sink.k) }
+    fn quad_to(mut sink: Self, cx: f32, cy: f32, x: f32, y: f32) {
+        sink.path.quad_to(sink.x + cx.to_f64() * sink.k, sink.y - cy.to_f64() * sink.k, sink.x + x.to_f64() * sink.k, sink.y - y.to_f64() * sink.k)
+    }
+    fn cubic_to(mut sink: Self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        sink.path.cubic_to(
+            sink.x + c1x.to_f64() * sink.k, sink.y - c1y.to_f64() * sink.k,
+            sink.x + c2x.to_f64() * sink.k, sink.y - c2y.to_f64() * sink.k,
+            sink.x + x.to_f64() * sink.k, sink.y - y.to_f64() * sink.k,
+        )
+    }
+    fn close(mut sink: Self) { sink.path.close() }
+}
+
+priv fn face_index(w: Weight) -> u64 { match w { .Regular => 0, .Bold => 1 } }
+
+/// Large text is set a little tighter.
+priv fn tracking(size: f64) -> f64 { if size >= 24.0 { 0.0 - size * 0.025 } else if size >= 18.0 { 0.0 - size * 0.01 } else { 0.0 } }
+
+/// Walks the glyphs of `s`; draws them into `pen` when there is one. Returns the width.
+priv fn run(mut f: Fonts, s: str, size: f64, w: Weight, mut pen: Pen, ink: bool) -> f64 {
+    let .Some(face) = f.store.face(f.ids[face_index(w)]) else { return 0.0 }
+    let k = size / face.metrics().units_per_em.to_f64()
+    let from = pen.x
+    pen.k = k
+    let before: Option<text.font.GlyphId> = .None
+    for c in s.chars() {
+        let code: u32 = c
+        let glyph = face.glyph_id(code) ?? text.font.GlyphId.NOTDEF
+        if before is .Some(b) { pen.x += face.kern_advance(b, glyph).to_f64() * k + tracking(size) }
+        if ink { face.outline_into(glyph, mut f.scratch, mut pen) ?? () }
+        pen.x += face.advance_width(glyph).to_f64() * k
+        before = .Some(glyph)
+    }
+    pen.x - from
+}
+
+pub fn Fonts.width(mut f: Fonts, s: str, size: f64, w: Weight) -> f64 {
+    let pen = Pen { path: svg.path_buf_new(0), x: 0.0, y: 0.0, k: 1.0 }
+    run(mut f, s, size, w, mut pen, false)
+}
+
+/// Writes one line with its baseline at `y`. Returns its width.
+pub fn Painter.text(mut p: Painter, mut f: Fonts, x: f64, y: f64, size: f64, w: Weight, rgb: u32, s: str, alpha: f64 = 1.0) -> f64 {
+    let pen = Pen { path: svg.path_buf_new(1024), x, y, k: 1.0 }
+    let width = run(mut f, s, size, w, mut pen, true)
+    p.path = move pen.path
+    p.fill(rgb, alpha)
+    width
+}
+
+/// Splits text into lines no wider than `limit`. A word that is too long gets its own line.
+pub fn Fonts.wrap(mut f: Fonts, s: str, size: f64, w: Weight, limit: f64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in s.split(" ") {
+        if word.is_empty() { continue }
+        let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && f.width(longer, size, w) > limit {
+            lines.push(move line)
+            line = word.clone()
+        } else {
+            line = move longer
+        }
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}
+
+/// Cuts text that does not fit in `limit` and ends it with an ellipsis.
+pub fn Fonts.fit(mut f: Fonts, s: str, size: f64, w: Weight, limit: f64) -> str {
+    if f.width(s, size, w) <= limit { return s.clone() }
+    let end = s.len()
+    while end > 0 {
+        end = s.floor_char_boundary(end - 1)
+        let cut = "${s[0..end].trim()}…"
+        if f.width(cut, size, w) <= limit { return cut }
+    }
+    "…"
+}

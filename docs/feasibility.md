@@ -141,6 +141,11 @@ state are part of v0.1.
 | M4 | Agent loop, Pando MCP, agentd, safety gate | Open an app and message an agent by voice, with confirmation when needed |
 | M5 | Screen understanding, settings, packaging | v0.1 |
 
+As of 2026-12-31, M3 is done, except perching on other windows, which was never in its exit
+criterion. The interface halves of M4 (conversation, confirmation card, list of agents) and M5
+(settings) are done and fed by a scripted demonstration. The next step is M2, which needs
+recordings of the owner.
+
 M0 and the linking half of M1 are done as a spike with synthetic speech; recordings of a real
 voice are pending.
 

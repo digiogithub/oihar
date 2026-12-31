@@ -7,7 +7,8 @@ Rules for AI agents working in this repository.
 1. `docs/brief.md`: requirements, decisions in force and open decisions.
 2. `docs/feasibility.md`: what is measured, what is only read, risks, milestones.
 
-There is no application yet. Do not describe planned parts as existing.
+The interface exists (`app/`). Voice, the agent loop, Pando tools and screen understanding do not:
+do not describe planned parts as existing, in documents or in the interface.
 
 ## Decisions in force (product owner, 2026-12-30)
 
@@ -63,6 +64,19 @@ There is no application yet. Do not describe planned parts as existing.
 - Do not rewrite tensor kernels in Blood. Tuning means placement, quantisation, threads, batch
   and cache settings, each justified by a benchmark on the target machine.
 
+## Interface
+
+- The core talks to the interface only through `oihar.model.Signal`. Voice and agent work must
+  send signals, not touch surfaces.
+- Look at every visual change: `oihar shot VIEW FILE [SCALE]` (moods, talk, empty, agents, look,
+  bubble, ask). It uses invented content, so those captures may be public. Captures of the running
+  Agents tab show real agent names and may not.
+- Every text exists in Spanish and English (`oihar.model.say`).
+- No control may pretend to work. While there is no microphone, the interface says so.
+- Try overlay changes in a private compositor, never in the owner's session: `cosmic-comp` with
+  `COSMIC_BACKEND=winit` inside Xvfb, driven with xdotool. It renders in software, so clicks can
+  arrive late.
+
 ## Safety
 
 - Actions that delete, send, publish, pay or run commands need confirmation. Classification is
@@ -73,7 +87,14 @@ There is no application yet. Do not describe planned parts as existing.
 
 ## Layout
 
-- `docs/`: brief, feasibility, later `adr/`.
+- `docs/`: brief, feasibility, `adr/`.
+- `blood.sh`: the pinned toolchain. Run it from `app/`: `check`, `test`, `lint`,
+  `build oihar.main -o ../oihar`.
+- `app/src/`: `app` (loop, input, surfaces), `ui` (window, bubble, confirmation card),
+  `creature` (forms and moods), `draw` (painter and text), `model` (state and signals),
+  `settings`, `agents` (reads agentd), `story` (demonstration), `shot` (PNG captures).
+- `app/native/`: Wayland host in C, generated protocol code and embedded font. `fonts.c` comes
+  from `uv run app/tools/fonts.py`; do not edit it.
 - `spikes/omni/`: MiniCPM-o (llama.cpp-omni, CUDA) and sherpa-onnx in one Blood process.
 - `spikes/voice/`: Blood + sherpa-onnx + PipeWire in one process. Reference, not product code.
 

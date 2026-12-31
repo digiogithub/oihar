@@ -1,0 +1,282 @@
+/// Oihar itself: four plant bodies around one eye, and how each mood moves them.
+///
+/// Bodies are drawn in a 200 x 206 box whose feet rest at (100, 206).
+namespace oihar.creature
+
+@derive(Copy, Eq)
+pub enum Form { Frond, Seed, Leaf, Stone }
+
+@derive(Copy, Eq)
+pub enum Mood { Resting, Listening, Thinking, Speaking, Asleep }
+
+pub const BOX_W: f64 = 200.0
+pub const BOX_H: f64 = 206.0
+
+/// Everything that changes from frame to frame. Values glide towards what the mood asks for.
+pub struct Pose {
+    pub mood: Mood
+    pub time: f64
+    /// 0 rolled up, 1 open.
+    priv open: f64
+    priv lid: f64
+    priv lean: f64
+    /// Strength of the rings, and their direction: 1 leaves (speaks), -1 arrives (listens).
+    priv rings: f64
+    priv flow: f64
+    priv phase: f64
+    priv spin: f64
+    /// Where the eye looks, each axis from -1 to 1.
+    priv look_x: f64
+    priv look_y: f64
+    pub want_x: f64
+    pub want_y: f64
+    /// Loudness of the voice that is heard or spoken, 0 to 1.
+    pub level: f64
+    priv blink_at: f64
+    pub still: bool
+}
+
+pub fn Pose.new() -> Pose {
+    Pose {
+        mood: .Resting, time: 0.0, open: 0.0, lid: 0.0, lean: 0.0, rings: 0.0, flow: 1.0, phase: 0.0, spin: 0.0
+        look_x: 0.0, look_y: 0.0, want_x: 0.0, want_y: 0.0, level: 0.5, blink_at: 3.0, still: false
+    }
+}
+
+priv fn toward(v: f64, goal: f64, rate: f64, dt: f64) -> f64 { goal + (v - goal) * std.f64.exp(0.0 - rate * dt) }
+
+pub fn Pose.step(mut p: Pose, dt: f64) {
+    p.time += dt
+    let open = match p.mood { .Resting => 0.45, .Listening => 1.0, .Thinking => 0.12, .Speaking => 0.75, .Asleep => 0.0 }
+    let lean = match p.mood { .Listening => 1.0, .Asleep => 0.0 - 0.9, _ => 0.0 }
+    let rings = match p.mood { .Listening | .Speaking => 1.0, _ => 0.0 }
+    p.open = toward(p.open, open, 5.0, dt)
+    p.lean = toward(p.lean, lean, 4.0, dt)
+    p.rings = toward(p.rings, rings, 5.0, dt)
+    if p.mood is .Listening { p.flow = 0.0 - 1.0 }
+    if p.mood is .Speaking { p.flow = 1.0 }
+    if !p.still { p.phase += dt * p.flow * (0.28 + 0.22 * p.level) }
+    p.phase = p.phase - std.f64.floor(p.phase)
+    p.spin = p.spin + dt * 3.2
+    let gx = p.want_x
+    let gy = p.want_y
+    if p.mood is .Thinking {
+        gx = std.f64.cos(p.spin) * 0.7
+        gy = 0.0 - 0.35 + std.f64.sin(p.spin) * 0.45
+    }
+    p.look_x = toward(p.look_x, gx, 9.0, dt)
+    p.look_y = toward(p.look_y, gy, 9.0, dt)
+    let lid: f64 = if p.mood is .Asleep { 0.06 } else { 1.0 }
+    if p.time > p.blink_at {
+        lid = 0.05
+        if p.time > p.blink_at + 0.12 {
+            // Irregular, so that it does not feel like a clock.
+            p.blink_at = p.time + 3.2 + 2.4 * std.f64.sin(p.time * 1.7)
+        }
+    }
+    p.lid = toward(p.lid, lid, 26.0, dt)
+}
+
+/// Skips the transitions: the pose the mood settles on. For still images.
+pub fn Pose.settle(mut p: Pose) {
+    for _i in 0..90u64 { p.step(1.0 / 30.0) }
+    p.blink_at = p.time + 9.0
+    for _i in 0..20u64 { p.step(1.0 / 30.0) }
+}
+
+/// Whether the current mood needs a smooth frame rate.
+pub fn Pose.lively(p: Pose) -> bool {
+    !(p.mood is .Resting | .Asleep) || p.rings > 0.02 || p.lid < 0.9 && !(p.mood is .Asleep)
+}
+
+priv fn body_tf(x: f64, y: f64, k: f64, p: Pose) -> svg.Transform {
+    // Sway and breath pivot on the feet.
+    let sway = if p.still { 0.0 } else { std.f64.sin(p.time * 0.8) * 1.7 }
+    let breath = if p.still { 0.0 } else { std.f64.sin(p.time * 1.5) * 0.012 }
+    let voice = if p.mood is .Speaking && !p.still { std.f64.sin(p.time * 11.0) * 0.018 * p.level } else { 0.0 }
+    let turn = svg.tf_mul(svg.tf_rotate_deg(sway + p.lean * 5.0), svg.tf_scale(k * (1.0 - breath), k * (1.0 + breath + voice)))
+    svg.tf_mul(svg.tf_translate(x, y), svg.tf_mul(turn, svg.tf_translate(0.0 - 100.0, 0.0 - 206.0)))
+}
+
+/// Draws the creature with its feet at (x, y). `k` is its size: 1 is 200 pixels wide.
+pub fn draw(mut c: oihar.draw.Painter, form: Form, colour: u32, p: Pose, x: f64, y: f64, k: f64) {
+    let rgb = if p.mood is .Asleep { oihar.draw.mix(colour, 0x6E8576, 0.55) } else { colour }
+    let before = c.at
+    if p.rings > 0.01 {
+        let cy = y - 206.0 * k + eye_y(form) * k
+        for i in 0..3u64 {
+            let t = p.phase + i.to_f64() / 3.0
+            t = t - std.f64.floor(t)
+            let fade = std.f64.sin(t * std.f64.PI) * p.rings
+            c.ring(x, cy, (74.0 + 56.0 * t) * k, (3.0 - 1.4 * t) * std.num.max(k, 0.5), rgb, fade * (0.4 + 0.5 * p.level))
+        }
+    }
+    c.at = svg.tf_mul(before, body_tf(x, y, k, p))
+    match form {
+        .Frond => frond(mut c, rgb, p),
+        .Seed => seed(mut c, rgb, p),
+        .Leaf => leaf(mut c, rgb, p),
+        .Stone => stone(mut c, rgb, p),
+    }
+    c.at = before
+}
+
+pub fn eye_y(form: Form) -> f64 { match form { .Frond => 78.0, .Seed => 132.0, .Leaf => 104.0, .Stone => 156.0 } }
+
+priv fn eye(mut c: oihar.draw.Painter, y: f64, r: f64, p: Pose) {
+    let ry = std.num.max(r * p.lid, 1.6)
+    c.oval(100.0, y, r, ry, 0xF6F9F2)
+    if p.lid < 0.3 { return }
+    let reach = r * 0.38
+    let px = 100.0 + p.look_x * reach
+    let py = y + p.look_y * reach * p.lid
+    c.oval(px, py, r * 0.5, std.num.min(r * 0.5, ry * 0.86), 0x14231B)
+    if p.lid > 0.6 { c.disc(px + r * 0.18, py - r * 0.18, r * 0.16, 0xFFFFFF) }
+}
+
+/// A pointed leaflet that grows from (x, y) towards `deg`.
+priv fn leaflet(mut c: oihar.draw.Painter, rgb: u32, x: f64, y: f64, deg: f64, s: f64) {
+    let before = c.at
+    c.at = svg.tf_mul(before, svg.tf_mul(svg.tf_translate(x, y), svg.tf_rotate_deg(deg)))
+    c.path.move_to(0.0, 0.0 - 3.5)
+    c.path.cubic_to(s * 0.5, 0.0 - s * 0.42, s, 0.0 - s * 0.2, s * 1.15, 0.0)
+    c.path.cubic_to(s, s * 0.2, s * 0.5, s * 0.42, 0.0, 3.5)
+    c.path.close()
+    c.fill(rgb, 1.0)
+    c.at = before
+}
+
+/// A fern fiddlehead: a tapering stem rolled around the eye. It unrolls when it listens.
+priv fn frond(mut c: oihar.draw.Painter, rgb: u32, p: Pose) {
+    let n: u64 = 90
+    let m: u64 = 30
+    let turns = 1.95 - 0.4 * p.open
+    let inner = 15.0 + 5.0 * p.open
+    let xs: Vec<f64> = Vec.with_capacity<f64>(n + m + 1)
+    let ys: Vec<f64> = Vec.with_capacity<f64>(n + m + 1)
+    for i in 0..n + 1 {
+        let t = i.to_f64() / n.to_f64()
+        let a = std.f64.PI * 2.0 * turns * (t - 1.0)
+        let r = inner + (58.0 - inner) * t
+        xs.push(100.0 + r * std.f64.cos(a))
+        ys.push(78.0 + r * std.f64.sin(a))
+    }
+    for i in 1..m + 1 {
+        let t = i.to_f64() / m.to_f64()
+        xs.push(158.0 - 24.0 * t * t * (3.0 - 2.0 * t))
+        ys.push(78.0 + 128.0 * t)
+    }
+    let last = n + m
+    let nx: Vec<f64> = Vec.with_capacity<f64>(last + 1)
+    let ny: Vec<f64> = Vec.with_capacity<f64>(last + 1)
+    for i in 0..last + 1 {
+        let a = if i == 0 { 0 } else { i - 1 }
+        let b = std.num.min(i + 1, last)
+        let dx = xs[b] - xs[a]
+        let dy = ys[b] - ys[a]
+        let len = std.num.max(std.f64.sqrt(dx * dx + dy * dy), 0.0001)
+        let w = 3.2 + 7.4 * std.f64.pow(i.to_f64() / last.to_f64(), 0.8)
+        nx.push(0.0 - dy / len * w)
+        ny.push(dx / len * w)
+    }
+    // Leaflets first, so that the stem covers their roots.
+    for j in 7..16u64 {
+        let i = j * 7
+        if i + 8 >= last { break }
+        let flutter = if p.still { 0.0 } else { std.f64.sin(p.time * 2.1 + j.to_f64()) * 4.0 }
+        let deg = std.f64.atan2(0.0 - ny[i], 0.0 - nx[i]) * 180.0 / std.f64.PI
+        leaflet(mut c, rgb, xs[i] - nx[i] * 0.6, ys[i] - ny[i] * 0.6, deg + flutter, (13.0 + 9.0 * i.to_f64() / last.to_f64()) * (0.8 + 0.3 * p.open))
+    }
+    c.path.move_to(xs[0] + nx[0], ys[0] + ny[0])
+    for i in 1..last + 1 { c.path.line_to(xs[i] + nx[i], ys[i] + ny[i]) }
+    for k in 0..last + 1 {
+        let i = last - k
+        c.path.line_to(xs[i] - nx[i], ys[i] - ny[i])
+    }
+    c.path.close()
+    c.fill(rgb, 1.0)
+    eye(mut c, 78.0, 17.0, p)
+}
+
+/// A sprouting seed. Its two leaves spread when it listens.
+priv fn seed(mut c: oihar.draw.Painter, rgb: u32, p: Pose) {
+    let before = c.at
+    let spread = 26.0 - 34.0 * p.open
+    for side in 0..2u64 {
+        let dir = if side == 0 { 1.0 } else { 0.0 - 1.0 }
+        let turn = svg.tf_mul(svg.tf_translate(100.0, 68.0), svg.tf_mul(svg.tf_scale(dir, 1.0), svg.tf_rotate_deg(spread)))
+        c.at = svg.tf_mul(before, turn)
+        c.path.move_to(0.0, 0.0)
+        c.path.cubic_to(0.0 - 4.0, 0.0 - 34.0, 0.0 - 30.0, 0.0 - 48.0, 0.0 - 54.0, 0.0 - 44.0)
+        c.path.cubic_to(0.0 - 48.0, 0.0 - 18.0, 0.0 - 26.0, 0.0 - 2.0, 0.0, 0.0)
+        c.path.close()
+        c.fill(oihar.draw.mix(rgb, 0xFFFFFF, 0.08), 1.0)
+    }
+    c.at = before
+    c.path.move_to(100.0, 62.0)
+    c.path.cubic_to(146.0, 74.0, 162.0, 116.0, 152.0, 154.0)
+    c.path.cubic_to(144.0, 186.0, 122.0, 206.0, 100.0, 206.0)
+    c.path.cubic_to(78.0, 206.0, 56.0, 186.0, 48.0, 154.0)
+    c.path.cubic_to(38.0, 116.0, 54.0, 74.0, 100.0, 62.0)
+    c.path.close()
+    c.fill(rgb, 1.0)
+    eye(mut c, 132.0, 19.0, p)
+}
+
+priv fn leaf(mut c: oihar.draw.Painter, rgb: u32, p: Pose) {
+    let w = 0.86 + 0.18 * p.open
+    let dark = oihar.draw.mix(rgb, 0x14231B, 0.35)
+    c.path.move_to(100.0, 10.0)
+    c.path.cubic_to(100.0 + 64.0 * w, 54.0, 100.0 + 78.0 * w, 124.0, 100.0 + 32.0 * w, 166.0)
+    c.path.cubic_to(100.0 + 22.0 * w, 175.0, 111.0, 180.0, 104.0, 181.0)
+    c.path.line_to(104.0, 206.0)
+    c.path.line_to(96.0, 206.0)
+    c.path.line_to(96.0, 181.0)
+    c.path.cubic_to(89.0, 180.0, 100.0 - 22.0 * w, 175.0, 100.0 - 32.0 * w, 166.0)
+    c.path.cubic_to(100.0 - 78.0 * w, 124.0, 100.0 - 64.0 * w, 54.0, 100.0, 10.0)
+    c.path.close()
+    c.fill(rgb, 1.0)
+    c.line(100.0, 38.0, 100.0, 74.0, 4.0, dark)
+    c.line(100.0, 138.0, 100.0, 184.0, 4.0, dark)
+    for i in 0..2u64 {
+        let y = 156.0 + 15.0 * i.to_f64()
+        let r = (34.0 - 10.0 * i.to_f64()) * w
+        c.line(100.0, y, 100.0 - r, y - r * 0.58, 4.0, dark)
+        c.line(100.0, y, 100.0 + r, y - r * 0.58, 4.0, dark)
+    }
+    eye(mut c, 104.0, 19.0, p)
+}
+
+/// A mossy stone with two shoots that prick up like ears.
+priv fn stone(mut c: oihar.draw.Painter, rgb: u32, p: Pose) {
+    let green = oihar.draw.mix(rgb, 0xFFFFFF, 0.12)
+    let up = 0.0 - 90.0
+    leaflet(mut c, green, 72.0, 118.0, up - 24.0 + 20.0 * p.open, 36.0)
+    leaflet(mut c, green, 124.0, 116.0, up + 26.0 - 18.0 * p.open, 44.0)
+    c.path.move_to(22.0, 176.0)
+    c.path.cubic_to(22.0, 134.0, 58.0, 106.0, 102.0, 106.0)
+    c.path.cubic_to(146.0, 106.0, 180.0, 136.0, 180.0, 176.0)
+    c.path.cubic_to(180.0, 198.0, 164.0, 206.0, 100.0, 206.0)
+    c.path.cubic_to(38.0, 206.0, 22.0, 198.0, 22.0, 176.0)
+    c.path.close()
+    c.fill(rgb, 1.0)
+    eye(mut c, 156.0, 19.0, p)
+}
+
+/// Rectangles that cover the body, for clicks. Quadruples x, y, w, h around feet at (x, y).
+pub fn touch(form: Form, x: f64, y: f64, k: f64) -> Vec<i32> {
+    let boxes: [[f64; 4]; 2] = match form {
+        .Frond => [[34.0, 12.0, 142.0, 132.0], [118.0, 144.0, 56.0, 62.0]],
+        .Seed => [[44.0, 20.0, 112.0, 50.0], [42.0, 70.0, 116.0, 136.0]],
+        .Leaf => [[34.0, 40.0, 132.0, 130.0], [76.0, 10.0, 48.0, 196.0]],
+        .Stone => [[52.0, 66.0, 100.0, 44.0], [22.0, 106.0, 158.0, 100.0]],
+    }
+    let out: Vec<i32> = []
+    for b in boxes {
+        out.push(std.f64.floor(x + (b[0] - 100.0) * k).to_i32())
+        out.push(std.f64.floor(y + (b[1] - 206.0) * k).to_i32())
+        out.push(std.f64.ceil(b[2] * k).to_i32())
+        out.push(std.f64.ceil(b[3] * k).to_i32())
+    }
+    out
+}

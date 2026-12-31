@@ -1,0 +1,42 @@
+/// A scripted conversation that shows the interface before the voice core exists.
+namespace oihar.story
+
+priv fn mood(m: oihar.creature.Mood) -> oihar.model.Signal { .Mood { mood: m } }
+
+/// Step `i`: how long to wait before it, in milliseconds, and what happens.
+pub fn step(i: u64) -> Option<(u64, oihar.model.Signal)> {
+    let s: (u64, oihar.model.Signal) = match i {
+        0 => (600, mood(.Listening)),
+        1 => (900, .Hearing { text: "¿Qué tengo" }),
+        2 => (500, .Hearing { text: "¿Qué tengo mañana por" }),
+        3 => (500, .Hearing { text: "¿Qué tengo mañana por la mañana?" }),
+        4 => (500, .Heard { lang: .Es, text: "¿Qué tengo mañana por la mañana?" }),
+        5 => (0, mood(.Thinking)),
+        6 => (1400, mood(.Speaking)),
+        7 => (0, .Said { lang: .Es, text: "A las 09:30, revisión con Marta. Después tienes libre hasta la una." }),
+        8 => (4600, mood(.Listening)),
+        9 => (900, .Hearing { text: "Move it to eleven" }),
+        10 => (700, .Hearing { text: "Move it to eleven and tell her why." }),
+        11 => (500, .Heard { lang: .En, text: "Move it to eleven and tell her why." }),
+        12 => (0, mood(.Thinking)),
+        13 => (1500, mood(.Speaking)),
+        14 => (0, .Said { lang: .En, text: "Moved to 11:00. I told Marta that your train arrives at 10:20." }),
+        15 => (4600, mood(.Listening)),
+        16 => (1000, .Hearing { text: "Delete the empty drafts." }),
+        17 => (600, .Heard { lang: .En, text: "Delete the empty drafts." }),
+        18 => (0, mood(.Thinking)),
+        19 => (1300, .Confirm { ask: oihar.model.Ask {
+            title: "Delete 4 empty drafts?", note: "This cannot be undone. To go ahead, say", number: "47"
+            steps: ["Looked at the Mail window", "Found 4 drafts with no text", "Waiting for you to say the number"]
+        } }),
+        20 => (0, mood(.Listening)),
+        21 => (4200, .Hearing { text: "Forty seven." }),
+        22 => (700, .Heard { lang: .En, text: "Forty seven." }),
+        23 => (0, .Settled),
+        24 => (0, mood(.Speaking)),
+        25 => (200, .Said { lang: .En, text: "Done. Four empty drafts are gone." }),
+        26 => (3200, mood(.Resting)),
+        _ => { return .None },
+    }
+    .Some(s)
+}

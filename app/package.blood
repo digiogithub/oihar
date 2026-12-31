@@ -1,0 +1,21 @@
+/// Oihar: the character, its windows and, later, its ears and voice, in one binary.
+Package {
+    name: "oihar"
+    entry: "oihar.main"
+    src: "src"
+    toolchain: "0.0.28"
+    deps: [
+        Dep { name: "svg", source: .Blood, caps: [] }
+        Dep { name: "text.font", source: .Blood, caps: [] }
+        Dep { name: "toml", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["oh_*"]
+        linux: Link {
+            c_sources: ["native/shell.c", "native/protocols.c", "native/fonts.c"]
+            c_flags: ["-std=gnu11"]
+            libs: ["wayland-client"]
+        }
+    }
+}

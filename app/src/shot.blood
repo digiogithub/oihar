@@ -1,0 +1,87 @@
+/// Draws views to PNG without a compositor, with invented content. For review and for tests.
+namespace oihar.shot
+
+priv fn sample(tab: oihar.model.Tab, lang: oihar.model.Lang) -> oihar.model.State {
+    let s = oihar.model.State.new(oihar.model.Settings { lang })
+    s.tab = tab
+    for i in 0..15u64 {
+        if oihar.story.step(i) is .Some(p) {
+            let part = move p
+            s.apply(move part.1, 0)
+        }
+    }
+    s.apply(.Agents { list: [
+        oihar.model.Agent { name: "Accounts", detail: "Asks which folder holds the April receipts", work: .Waiting }
+        oihar.model.Agent { name: "Photo archive", detail: "Sorting 2,318 pictures from the coast", work: .Busy }
+        oihar.model.Agent { name: "Translation", detail: "Reading the manual before it starts, chapter by chapter, with the notes of the previous one", work: .Busy }
+        oihar.model.Agent { name: "Garden site", detail: "Published the new planting calendar", work: .Done }
+    ] }, 0)
+    s
+}
+
+priv fn save(p: oihar.draw.Painter, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let px: Vec<u8> = []
+    svg.canvas_to_rgba8(p.canvas, mut px)
+    let img = image.Image { w: p.canvas.width.to_u32(), h: p.canvas.height.to_u32(), pixels: move px }
+    let ok = try {
+        std.sys.Fs.write(path, image.png_encode(img)?)?
+        true
+    } catch { _ => false }
+    if !ok { std.sys.Stdio.eprintln("oihar: could not write $path") }
+    ok
+}
+
+priv fn moods(mut u: oihar.ui.Ui) {
+    let forms: [oihar.creature.Form; 4] = [.Frond, .Seed, .Leaf, .Stone]
+    let all: [oihar.creature.Mood; 5] = [.Resting, .Listening, .Thinking, .Speaking, .Asleep]
+    u.c.rect(0.0, 0.0, 1300.0, 1060.0, 0.0, oihar.ui.GROUND)
+    for i in 0..4u64 {
+        for j in 0..5u64 {
+            let pose = oihar.creature.Pose.new()
+            pose.mood = all[j]
+            pose.settle()
+            oihar.creature.draw(mut u.c, forms[i], oihar.model.COLOURS[i], pose, 130.0 + 260.0 * j.to_f64(), 220.0 + 260.0 * i.to_f64(), 0.8)
+        }
+    }
+}
+
+pub fn draw(view: str, path: str, scale: f64) -> bool needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let f = oihar.draw.Fonts.load() ?? { return false }
+    let lang = oihar.settings.session_lang()
+    if view == "moods" {
+        let u = oihar.ui.Ui.new(1300.0, 1060.0, scale) ?? { return false }
+        moods(mut u)
+        return save(u.c, path)
+    }
+    if view == "bubble" {
+        let text = "It opens on Friday. I put the river path on your calendar for 09:40."
+        let size = oihar.ui.bubble_size(mut f, text)
+        let u = oihar.ui.Ui.new(size.0, size.1, scale) ?? { return false }
+        oihar.ui.bubble(mut u, mut f, text)
+        return save(u.c, path)
+    }
+    if view == "ask" {
+        if oihar.story.step(19) is .Some(p) {
+            let part = move p
+            if move part.1 is .Confirm { ask } {
+                let u = oihar.ui.Ui.new(oihar.ui.ASK_W + 56.0, oihar.ui.ask_height(ask) + 56.0, scale) ?? { return false }
+                oihar.ui.ask(mut u, mut f, ask, lang)
+                return save(u.c, path)
+            }
+        }
+        return false
+    }
+    let tab: oihar.model.Tab = if view == "talk" || view == "empty" { .Talk } else if view == "agents" { .Agents } else if view == "look" { .Look } else {
+        std.sys.Stdio.eprintln("oihar: unknown view $view")
+        return false
+    }
+    let s = sample(tab, lang)
+    if view == "empty" { s.turns.clear(); s.mood = .Resting }
+    let u = oihar.ui.Ui.new(oihar.ui.WIN_W + 56.0, oihar.ui.WIN_H + 56.0, scale) ?? { return false }
+    let pose = oihar.creature.Pose.new()
+    pose.mood = s.mood
+    pose.settle()
+    oihar.ui.window(mut u, mut f, s)
+    oihar.ui.side(mut u, mut f, s, pose)
+    save(u.c, path)
+}

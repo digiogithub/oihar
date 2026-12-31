@@ -1,0 +1,44 @@
+/// The agents that agentd runs on this machine. Read only.
+namespace oihar.agents
+
+priv fn one(c: std.json.Cursor) -> oihar.model.Agent fails { std.json.Bad } {
+    let name = c.str_or("name", "")?
+    let detail = c.str_or("title", "")?
+    let work: oihar.model.Work = if c.str_or("status", "")? == "working" { .Busy } else { .Quiet }
+    if c.opt_field("program_status")? is .Some(p) {
+        let msg = p.str_or("msg", "")?
+        if !msg.is_empty() { detail = move msg }
+        if work is .Quiet && p.str_or("state", "")? == "done" { work = .Done }
+    }
+    if c.opt_field("tasks")? is .Some(t) {
+        if t.opt_field("counts")? is .Some(n) {
+            if work is .Quiet | .Done && n.u64_or("blocked", 0)? > 0 { work = .Waiting }
+        }
+    }
+    oihar.model.Agent { name: move name, detail: move detail, work }
+}
+
+priv fn rank(w: oihar.model.Work) -> u64 { match w { .Waiting => 0, .Busy => 1, .Done => 2, .Quiet => 3 } }
+
+/// Reads `agentd ls --json`. The ones that wait for the person come first.
+pub fn parse(json: str) -> Vec<oihar.model.Agent> fails { std.json.Bad } {
+    let bytes: [u8] = json
+    let all: Vec<oihar.model.Agent> = []
+    let c = std.json.Cursor.new(bytes)
+    while c.next_elem()? is .Some(e) { all.push(one(e)?) }
+    let out: Vec<oihar.model.Agent> = []
+    for r in 0..4u64 {
+        for a in all { if rank(a.work) == r { out.push(a.clone()) } }
+    }
+    out
+}
+
+/// None when agentd is missing or does not answer.
+pub fn list() -> Option<Vec<oihar.model.Agent>> needs { std.sys.Process } {
+    let cmd = std.sys.command("agentd")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--json")
+    std.sys.arg(mut cmd, "--no-autostart")
+    std.sys.timeout(mut cmd, 1_000_000_000)
+    try { Option.Some(parse(std.sys.Process.run(cmd)?.stdout)?) } catch { _ => .None }
+}

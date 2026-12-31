@@ -1,0 +1,43 @@
+/// The C side: Wayland surfaces, input and built-in fonts. See `native/shell.c`.
+namespace oihar.native
+
+/// One event from the compositor. `kind` is one of the constants below.
+@repr(C) @derive(Copy)
+pub struct Event {
+    pub kind: u32 = 0
+    pub surface: u32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub a: i32 = 0
+    pub b: i32 = 0
+}
+
+pub const CONFIGURE: u32 = 1
+pub const FRAME: u32 = 2
+pub const MOTION: u32 = 3
+pub const PRESS: u32 = 4
+pub const RELEASE: u32 = 5
+pub const LEAVE: u32 = 6
+pub const KEY: u32 = 7
+pub const CLOSE: u32 = 8
+pub const SCALE: u32 = 9
+pub const SCROLL: u32 = 10
+pub const OUTPUTS: u32 = 11
+
+pub extern service Shell {
+    fn open() -> i32 = "oh_ui_open"
+    fn output(i: i32, mut rect: [i32], mut name: [u8]) -> bool = "oh_ui_output"
+    fn overlay(output: i32, w: i32, h: i32, x: i32, y: i32, keys: bool) -> i32 = "oh_ui_overlay"
+    fn window(w: i32, h: i32, inset: i32, title: std.ffi.CStr) -> i32 = "oh_ui_window"
+    fn place(id: i32, x: i32, y: i32) = "oh_ui_place"
+    fn resize(id: i32, w: i32, h: i32) = "oh_ui_resize"
+    fn drag_window(id: i32) = "oh_ui_drag_window"
+    fn input(id: i32, rects: [i32]) = "oh_ui_input"
+    fn present(id: i32, px: [u8], w: i32, h: i32) -> bool = "oh_ui_present"
+    fn close(id: i32) = "oh_ui_close"
+    fn wait(ms: i32) -> bool = "oh_ui_wait"
+    fn next(mut e: Event) -> bool = "oh_ui_next"
+    fn first() -> bool = "oh_ui_first"
+    fn now_ms() -> u64 = "oh_ui_now_ms"
+    fn font(which: i32, mut out: [u8]) -> u64 = "oh_font"
+}

@@ -17,3 +17,7 @@ spikes/*/engine/
 # Site build intermediates
 /design/out/
 node_modules/
+
+# Local toolchain and build output
+/.tools/
+/oihar

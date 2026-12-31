@@ -1,0 +1,105 @@
+/// The parts that decide things, without a desktop: settings, agents, conversation, hit areas.
+namespace oihar.tests
+
+priv fn settings(text: str) -> oihar.model.Settings {
+    oihar.settings.parse(text, .Es) catch { _ => { assert false; oihar.model.Settings {} } }
+}
+
+test "settings survive a round trip" {
+    let s = oihar.model.Settings { form: .Leaf, colour: 3, size: 1.05, lang: .Es, calm: true, output: "A \"b\"", x: 330.0, y: 528.0 }
+    let text = oihar.settings.write(s)
+    assert text.contains("size = 1.05")
+    let r = settings(text)
+    assert r.form == s.form && r.colour == 3 && r.lang == s.lang && r.calm
+    assert std.f64.abs(r.size - 1.05) < 0.001
+    assert r.output == s.output && r.x == 330.0 && r.y == 528.0
+}
+
+test "missing and impossible settings take safe values" {
+    let empty = settings("")
+    assert empty.form is .Frond && empty.lang is .Es && empty.x < 0.0
+    let odd = settings("shape = \"dragon\"\ncolour = 99\nsize = 40\nlanguage = \"xx\"\n")
+    assert odd.form is .Frond && odd.colour == 5 && odd.size == oihar.model.SIZE_MAX && odd.lang is .Es
+}
+
+test "settings that are not TOML are reported" {
+    let failed = try { let _ = oihar.settings.parse("shape = = 1", .En)?; false } catch { _ => true }
+    assert failed
+}
+
+test "agents that wait for the person come first" {
+    let json = "[{\"name\":\"a\",\"status\":\"working\"},{\"name\":\"b\",\"status\":\"idle\",\"title\":\"t\"},{\"name\":\"c\",\"status\":\"idle\",\"tasks\":{\"counts\":{\"blocked\":2}}},{\"name\":\"d\",\"status\":\"idle\",\"program_status\":{\"state\":\"done\",\"msg\":\"ready\"}}]"
+    let none: Vec<oihar.model.Agent> = []
+    let list = oihar.agents.parse(json) catch { _ => move none }
+    assert list.len() == 4
+    assert list[0].name == "c" && list[0].work is .Waiting
+    assert list[1].name == "a" && list[1].work is .Busy
+    assert list[2].name == "d" && list[2].detail == "ready"
+    assert list[3].name == "b" && list[3].detail == "t"
+}
+
+test "a broken answer from agentd is an error, not a crash" {
+    let failed = try { let _ = oihar.agents.parse("[{\"name\":")?; false } catch { _ => true }
+    assert failed
+}
+
+test "the demonstration tells the whole story" {
+    let s = oihar.model.State.new(oihar.model.Settings {})
+    let now: u64 = 0
+    let i: u64 = 0
+    let asked = false
+    loop {
+        if oihar.story.step(i) is .Some(p) {
+            let part = move p
+            now += part.0
+            s.apply(move part.1, now)
+            let _ = s.tick(now)
+            if s.ask is .Some(_) { asked = true }
+            i += 1
+        } else { break }
+    }
+    assert asked && s.ask is .None
+    assert s.mood is .Resting && s.hearing.is_empty()
+    assert s.turns.len() == 7 && s.turns[0].mine && !s.turns[1].mine
+}
+
+test "a bubble leaves when there was time to read it" {
+    let s = oihar.model.State.new(oihar.model.Settings {})
+    s.apply(.Said { lang: .En, text: "Hello" }, 1000)
+    assert !s.tick(1000 + oihar.model.reading_ms("Hello") - 1)
+    assert s.tick(1000 + oihar.model.reading_ms("Hello"))
+    assert s.bubble.is_empty()
+}
+
+test "the transcript stays short" {
+    let s = oihar.model.State.new(oihar.model.Settings {})
+    for i in 0..250u64 { s.apply(.Heard { lang: .En, text: "$i" }, i) }
+    assert s.turns.len() == 200 && s.turns[199].text == "249"
+}
+
+test "clicks on empty canvas pass through" {
+    // The corner of the canvas is outside every box of every body.
+    for form in [oihar.creature.Form.Frond, .Seed, .Leaf, .Stone] {
+        let boxes = oihar.creature.touch(form, 100.0, 206.0, 1.0)
+        assert boxes.len() == 8
+        for b in 0..2u64 { assert !(boxes[b * 4] <= 2 && boxes[b * 4 + 1] <= 2) }
+    }
+}
+
+test "text wraps, and long text is cut inside its limit" {
+    provide { oihar.native.Shell } {
+        let f = oihar.draw.Fonts.load() catch { _ => { assert false; return } }
+        let lines = f.wrap("Después tienes libre hasta la una y media", 16.0, .Regular, 120.0)
+        assert lines.len() > 1
+        for l in lines { assert f.width(l, 16.0, .Regular) <= 120.0 }
+        let cut = f.fit("ñandú ñandú ñandú ñandú", 16.0, .Regular, 80.0)
+        assert cut.ends_with("…") && f.width(cut, 16.0, .Regular) <= 80.0
+        assert f.fit("sí", 16.0, .Regular, 80.0) == "sí"
+    }
+}
+
+test "an agent keeps its face" {
+    let a = oihar.ui.face_of("sample")
+    let b = oihar.ui.face_of("sample")
+    assert a.0 == b.0 && a.1 == b.1
+}
