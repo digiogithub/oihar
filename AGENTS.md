@@ -7,7 +7,7 @@ Rules for AI agents working in this repository.
 1. `docs/brief.md`: requirements, decisions in force and open decisions.
 2. `docs/feasibility.md`: what is measured, what is only read, risks, milestones.
 
-The interface exists (`app/`). Voice, the agent loop, Pando tools and screen understanding do not:
+The interface and the spoken conversation exist (`app/`). The agent loop, Pando tools and screen understanding do not:
 do not describe planned parts as existing, in documents or in the interface.
 
 ## Decisions in force (product owner, 2026-12-30)
@@ -72,7 +72,11 @@ do not describe planned parts as existing, in documents or in the interface.
   bubble, ask). It uses invented content, so those captures may be public. Captures of the running
   Agents tab show real agent names and may not.
 - Every text exists in Spanish and English (`oihar.model.say`).
-- No control may pretend to work. While there is no microphone, the interface says so.
+- Try the voice with virtual PipeWire devices and recordings: `OIHAR_MIC`, `OIHAR_SPEAKER` (node
+  names) and `OIHAR_LOG=1`, which writes what is said to the terminal. Never open the owner's
+  microphone without being asked. Link the monitor of the virtual speaker to the virtual microphone
+  to simulate echo.
+- No control may pretend to work. While there is no microphone or model, the interface says so.
 - Try overlay changes in a private compositor, never in the owner's session: `cosmic-comp` with
   `COSMIC_BACKEND=winit` inside Xvfb, driven with xdotool. It renders in software, so clicks can
   arrive late.
@@ -92,9 +96,12 @@ do not describe planned parts as existing, in documents or in the interface.
   `build oihar.main -o ../oihar`.
 - `app/src/`: `app` (loop, input, surfaces), `ui` (window, bubble, confirmation card),
   `creature` (forms and moods), `draw` (painter and text), `model` (state and signals),
-  `settings`, `agents` (reads agentd), `story` (demonstration), `shot` (PNG captures).
+  `voice` (tasks `ears` and `mind`), `words` (name, language, sentences), `mend` (lost accents),
+  `print` (voiceprint, `enroll`, `hear`), `engine` (FFI of the voice), `settings`, `agents` (reads agentd), `story` (demonstration), `shot` (PNG captures).
 - `app/native/`: Wayland host in C, generated protocol code and embedded font. `fonts.c` comes
-  from `uv run app/tools/fonts.py`; do not edit it.
+  from `uv run app/tools/fonts.py` and `lexicon.c` from `app/tools/lexicon.py`; do not edit them.
+- `app/native/engines/`: `build.sh` makes the static engines in `lib/` and `include/` (ignored).
+- `spikes/m2/`: Python that compares models on recordings. Development only.
 - `spikes/omni/`: MiniCPM-o (llama.cpp-omni, CUDA) and sherpa-onnx in one Blood process.
 - `spikes/voice/`: Blood + sherpa-onnx + PipeWire in one process. Reference, not product code.
 

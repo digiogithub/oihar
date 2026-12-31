@@ -21,3 +21,6 @@ node_modules/
 # Local toolchain and build output
 /.tools/
 /oihar
+/app/native/engines/lib/
+/app/native/engines/include/
+/app/native/engines/work/

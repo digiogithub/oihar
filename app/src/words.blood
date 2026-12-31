@@ -1,0 +1,108 @@
+/// Small decisions about text: was it called, which language is it, where does a sentence end.
+namespace oihar.words
+
+/// Lower-case words without punctuation.
+pub fn split(text: str) -> Vec<str> {
+    let low = text.lower()
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    for c in low.chars() {
+        if !std.text.is_alphanumeric(c) {
+            if at > from { out.push(low[from..at].clone()) }
+            from = at + (if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 })
+        }
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    }
+    if at > from { out.push(low[from..at].clone()) }
+    out
+}
+
+/// Letters to change, add or remove to turn one word into the other.
+pub fn distance(a: str, b: str) -> u64 {
+    let x: [u8] = a
+    let y: [u8] = b
+    let row: Vec<u64> = []
+    for j in 0..y.len() + 1 { row.push(j) }
+    for i in 0..x.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let change = corner + (if x[i] == y[j] { 0 } else { 1 })
+            corner = row[j + 1]
+            row[j + 1] = std.num.min(change, std.num.min(row[j], row[j + 1]) + 1)
+        }
+    }
+    row[y.len()]
+}
+
+/// How "Oihar" sounds to a recogniser: h is mute, and j and y stand in for it.
+priv fn sound(word: str) -> str {
+    word.replace("h", "").replace("j", "").replace("y", "i").replace("í", "i").replace("á", "a")
+}
+
+/// Whether the phrase starts by calling Oihar. Recognisers write "Oiha", "O hija", "Oijar"...
+pub fn called(text: str) -> bool { name_words(split(text)) > 0 }
+
+/// How many of the first words are the name.
+priv fn name_words(w: Vec<str>) -> u64 {
+    if w.len() == 0 || !w[0].starts_with("o") { return 0 }
+    if w[0] == "oi" || w[0] == "oja" { return 1 }
+    if w[0].len() > 2 && distance(sound(w[0]), "oiar") <= 1 { return 1 }
+    if w.len() > 1 && w[0].len() <= 2 {
+        let two = "${w[0]}${w[1]}"
+        if distance(sound(two), "oiar") <= 1 { return 2 }
+    }
+    0
+}
+
+/// The phrase with the name written properly.
+pub fn named(text: str) -> str {
+    let w = split(text)
+    let n = name_words(w)
+    if n == 0 { return text.clone() }
+    let at = (text.lower().find(w[n - 1]) ?? 0) + w[n - 1].len()
+    "Oihar${text[at..text.len()]}"
+}
+
+/// Whether a recognised text can be right: not empty, and in the Latin alphabet.
+pub fn plausible(text: str) -> bool {
+    for c in text.chars() { if c >= 0x370 && c < 0x2000 { return false } }
+    split(text).len() > 0
+}
+
+priv const ES: [str; 38] = ["el", "la", "los", "las", "de", "que", "qué", "y", "en", "un", "una", "es", "por", "para", "con", "no", "se", "me", "te", "lo", "mi", "tu", "del", "al", "está", "hay", "abre", "cierra", "busca", "cómo", "cuál", "hola", "gracias", "sí", "espera", "borra", "pero", "más"]
+priv const EN: [str; 36] = ["the", "a", "an", "of", "to", "and", "in", "is", "it", "you", "i", "my", "me", "on", "for", "with", "what", "how", "are", "do", "will", "that", "this", "open", "close", "tell", "check", "stop", "wait", "please", "hello", "hi", "yes", "let", "be", "can"]
+
+/// The language of a phrase; `before` decides when nothing in it does.
+pub fn tongue(text: str, before: oihar.model.Lang) -> oihar.model.Lang {
+    let es: u64 = 0
+    let en: u64 = 0
+    for c in text.chars() {
+        if c == 'ñ' || c == '¿' || c == '¡' || c == 'á' || c == 'é' || c == 'í' || c == 'ó' || c == 'ú' { es += 2 }
+    }
+    for w in split(text) {
+        for k in ES { if w == k { es += 1 } }
+        for k in EN { if w == k { en += 1 } }
+    }
+    if es > en { .Es } else if en > es { .En } else { before }
+}
+
+/// Where the opening of a long sentence can be cut, so that the voice starts sooner.
+pub fn clause(text: str) -> Option<u64> {
+    let b: [u8] = text
+    for i in 24..b.len() {
+        if (b[i - 1] == 44 || b[i - 1] == 59 || b[i - 1] == 58) && b[i] == 32 { return .Some(i) } // , ; :
+    }
+    .None
+}
+
+/// Where the first finished sentence ends, or None. A point inside a number ends nothing.
+pub fn sentence(text: str) -> Option<u64> {
+    let b: [u8] = text
+    for i in 1..b.len() {
+        let stop = b[i - 1] == 46 || b[i - 1] == 33 || b[i - 1] == 63 // . ! ?
+        if stop && (b[i] == 32 || b[i] == 10) { return .Some(i) }
+    }
+    .None
+}

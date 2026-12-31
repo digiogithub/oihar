@@ -32,6 +32,28 @@ pub struct Ask {
     pub steps: Vec<str>
 }
 
+/// One line for the development log.
+pub fn describe(s: Signal) -> str {
+    match s {
+        .Mood { mood } => match mood { .Resting => "resting", .Listening => "listening", .Thinking => "thinking", .Speaking => "speaking", .Asleep => "asleep" },
+        .Hearing { text } => "hearing [$text]",
+        .Heard { text, .. } => "heard [$text]",
+        .Said { text, .. } => "said [$text]",
+        .More { text } => "more [$text]",
+        .Stranger => "stranger",
+        .Note { text } => text.clone(),
+        .Ears { state } => match state { .Off => "ears off", .Loading => "ears loading", .Ready => "ears ready", .NoDevice => "no device", .NoModels => "no models" },
+        .Mind { ready } => "mind ready=$ready",
+        .Confirm { .. } => "confirm",
+        .Settled => "settled",
+        .Agents { .. } => "agents",
+    }
+}
+
+/// What happens with the microphone.
+@derive(Copy, Eq)
+pub enum Ears { Off, Loading, Ready, NoDevice, NoModels }
+
 pub enum Signal {
     Mood { mood: oihar.creature.Mood }
     /// Words recognised so far.
@@ -40,6 +62,14 @@ pub enum Signal {
     Said { lang: Lang, text: str }
     Confirm { ask: Ask }
     Settled
+    /// The answer goes on.
+    More { text: str }
+    /// Somebody else spoke, and was ignored.
+    Stranger
+    /// For the development log only.
+    Note { text: str }
+    Ears { state: Ears }
+    Mind { ready: bool }
     Agents { list: Vec<Agent> }
 }
 
@@ -56,6 +86,7 @@ pub enum Act {
     Size
     Speak { lang: Lang }
     Calm
+    Listen
     Home
     Demo
     Cancel
@@ -70,6 +101,8 @@ pub struct Settings {
     /// 1 is a body 200 logical pixels wide.
     pub size: f64 = 0.8
     pub lang: Lang = .En
+    /// The microphone is open. Off until the person turns it on.
+    pub listen: bool = false
     /// Reduced motion.
     pub calm: bool = false
     pub output: str = ""
@@ -94,8 +127,13 @@ pub struct State {
     pub bubble: str = ""
     pub bubble_until: u64 = 0
     pub tab: Tab = .Talk
-    /// False while no microphone is connected.
-    pub mic: bool = false
+    pub ears: Ears = .Off
+    /// The omni model is loaded: it can answer.
+    pub mind: bool = false
+    /// It finished loading, or gave up.
+    pub mind_known: bool = false
+    /// Until when the interface says that it ignored another voice.
+    pub stranger_until: u64 = 0
     pub scroll: f64 = 0.0
 }
 
@@ -121,6 +159,26 @@ pub fn State.apply(mut s: State, move sig: Signal, now: u64) {
         },
         .Confirm { ask } => { s.ask = .Some(move ask) },
         .Settled => { s.ask = .None },
+        .More { text } => {
+            let n = s.turns.len()
+            if n > 0 && !s.turns[n - 1].mine { s.turns[n - 1].text = "${s.turns[n - 1].text} $text" }
+            s.bubble_until = std.num.max(s.bubble_until, now) + reading_ms(text)
+            s.bubble = move text
+            s.scroll = 0.0
+        },
+        .Note { .. } => {},
+        .Stranger => { s.stranger_until = now + 5000 },
+        .Ears { state } => {
+            s.ears = state
+            if state is .Off | .NoDevice | .NoModels {
+                s.hearing = ""
+                s.mood = .Resting
+            }
+        },
+        .Mind { ready } => {
+            s.mind = ready
+            s.mind_known = true
+        },
         .Agents { list } => { s.agents = move list },
     }
     // The transcript lives in memory only and stays short.
@@ -133,5 +191,22 @@ pub fn State.tick(mut s: State, now: u64) -> bool {
         s.bubble = ""
         return true
     }
+    if s.stranger_until != 0 && now >= s.stranger_until {
+        s.stranger_until = 0
+        return true
+    }
     false
+}
+
+/// What the person should know about the microphone, in one line.
+pub fn State.status(s: State) -> str {
+    let l = s.set.lang
+    if s.stranger_until != 0 { return say(l, "He oído otra voz. No le hago caso.", "I heard another voice. I ignored it.") }
+    match s.ears {
+        .Off => say(l, "El micrófono está apagado.", "The microphone is off."),
+        .Loading => say(l, "Preparando los oídos…", "Getting my ears ready…"),
+        .NoDevice => say(l, "No encuentro el micrófono.", "I cannot find the microphone."),
+        .NoModels => say(l, "Faltan los modelos de voz.", "The voice models are missing."),
+        .Ready => if s.mind { say(l, "Llámame cuando quieras.", "Call me whenever you like.") } else if s.mind_known { say(l, "Te oigo, pero me falta el modelo.", "I hear you, but my model is missing.") } else { say(l, "Te oigo. Aún estoy despertando.", "I can hear you. Still waking up.") },
+    }
 }

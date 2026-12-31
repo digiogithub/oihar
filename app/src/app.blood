@@ -272,6 +272,12 @@ priv fn App.act(mut a: App, act: oihar.model.Act, now: u64) needs { oihar.native
             a.pose.still = a.s.set.calm
             a.remember()
         },
+        .Listen => {
+            a.s.set.listen = !a.s.set.listen
+            // While the models are missing there is nothing to turn on.
+            if a.s.ears is .NoModels { a.s.set.listen = false }
+            a.remember()
+        },
         .Home => {
             a.go_home()
             a.remember()
@@ -480,7 +486,40 @@ priv fn App.paint(mut a: App, now: u64) needs { oihar.native.Shell } {
 }
 
 /// Runs until the person quits. `demo` starts the demonstration at once.
-pub fn run(demo: bool) -> u8 needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+/// Runs the interface, with the voice beside it.
+pub fn run(demo: bool) -> u8 needs { oihar.engine.Engine, oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let dir = oihar.print.models()
+    let print = oihar.print.load()
+    let think = std.sys.Fs.exists("$dir/omni/llm.gguf") ?? false
+    let ready = std.sys.Fs.exists("$dir/asr/tokens.txt") ?? false
+    let mic = std.sys.Env.var("OIHAR_MIC") ?? ""
+    let speaker = std.sys.Env.var("OIHAR_SPEAKER") ?? ""
+    let layers = std.num.parse_i64(std.sys.Env.var("OIHAR_RAM_LAYERS") ?? "40") ?? 40
+    let desk = oihar.voice.Desk {
+        signals: std.sync.Channel.new(256)
+        jobs: std.sync.Channel.new(8)
+        listen: std.sync.Atomic.new(false)
+        quit: std.sync.Atomic.new(false)
+        turn: std.sync.Atomic.new(0u64)
+        open_until: std.sync.Atomic.new(0u64)
+        busy: std.sync.Atomic.new(false)
+    }
+    let code = scope {
+        let ears = fork { oihar.voice.ears(desk, dir, mic, speaker, print) }
+        let mind = fork { oihar.voice.mind(desk, dir, layers.to_i32(), think) }
+        let code = show(demo, desk, ready)
+        desk.quit.store(true, .Release)
+        let _ = std.tasks.Task.join(move ears)
+        let _ = std.tasks.Task.join(move mind)
+        code
+    }
+    let oihar.voice.Desk { signals, jobs, .. } = move desk
+    std.sync.Channel.release(move signals)
+    std.sync.Channel.release(move jobs)
+    code
+}
+
+priv fn show(demo: bool, desk: oihar.voice.Desk, ready: bool) -> u8 needs { oihar.native.Shell, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let code = oihar.native.Shell.open()
     if code != 0 {
         std.sys.Stdio.eprintln(if code == 0 - 1 { "oihar: no Wayland session found." } else { "oihar: this compositor lacks the layer shell, which Oihar needs." })
@@ -509,6 +548,8 @@ pub fn run(demo: bool) -> u8 needs { oihar.native.Shell, std.sys.Env, std.sys.Fs
         a.step_at = last
     }
     let glance: u64 = 0
+    // For development: it writes what is said to the terminal.
+    let log = std.sys.Env.var("OIHAR_LOG") is .Some(_)
     let size = a.s.set.size
     while !a.quit {
         let busy = a.pose.lively() || a.sliding || a.grab is .Some(_)
@@ -522,6 +563,17 @@ pub fn run(demo: bool) -> u8 needs { oihar.native.Shell, std.sys.Env, std.sys.Fs
         let now = oihar.native.Shell.now_ms()
         let e = oihar.native.Event {}
         while oihar.native.Shell.next(mut e) { a.event(e, now) }
+        while desk.signals.try_recv() is .Ok(sig) {
+            if log { std.sys.Stdio.eprintln("${now % 1_000_000} ${oihar.model.describe(sig)}") }
+            a.send(move sig, now)
+        }
+        if a.s.set.listen && !ready {
+            a.s.set.listen = false
+            a.send(.Ears { state: .NoModels }, now)
+        }
+        // The demonstration has the stage for itself.
+        let want = a.s.set.listen && a.step is .None
+        if want != desk.listen.load(.Acquire) && !(a.s.ears is .NoDevice && want) { desk.listen.store(want, .Release) }
         if now < last + pace { continue }
 
         if a.step is .Some(i) {

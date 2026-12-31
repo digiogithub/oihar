@@ -1,0 +1,40 @@
+/// The C side of the voice: audio, speech models and the omni model. See `native/*.c`.
+namespace oihar.engine
+
+/// Handles are opaque; 0 means that it could not load. Each handle belongs to one task.
+pub shareable extern service Engine {
+    fn now_ms() -> u64 = "oh_ui_now_ms"
+    fn rest(ms: u32) = "oh_audio_rest"
+
+    fn audio_start(mic: [u8], speaker: [u8]) -> i32 = "oh_audio_start"
+    fn audio_stop() = "oh_audio_stop"
+    fn audio_read(mut out: [f32]) -> i32 = "oh_audio_read"
+    fn say(x: [f32]) = "oh_audio_say"
+    fn hush() = "oh_audio_hush"
+    fn gain(g: f32) = "oh_audio_gain"
+    fn left_ms() -> i32 = "oh_audio_left"
+
+    fn vad_open(dir: [u8]) -> u64 = "oh_vad_open"
+    fn vad_feed(h: u64, x: [f32]) -> bool = "oh_vad_feed"
+    fn vad_flush(h: u64) = "oh_vad_flush"
+    fn vad_close(h: u64) = "oh_vad_close"
+    fn vad_next(h: u64, mut start: u64, mut len: u64) -> bool = "oh_vad_next"
+    fn asr_open(dir: [u8]) -> u64 = "oh_asr_open"
+    fn asr_hear(h: u64, x: [f32], mut out: [u8]) -> i32 = "oh_asr_hear"
+    fn second_open(dir: [u8]) -> u64 = "oh_asr2_open"
+    fn second_hear(h: u64, x: [f32], mut out: [u8]) -> i32 = "oh_asr2_hear"
+    fn speaker_open(dir: [u8]) -> u64 = "oh_spk_open"
+    fn speaker_embed(h: u64, x: [f32], mut out: [f32]) -> i32 = "oh_spk_embed"
+    fn voice_open(dir: [u8]) -> u64 = "oh_tts_open"
+    fn voice_say(h: u64, text: [u8], spanish: bool, voice: i32, mut out: [f32]) -> i32 = "oh_tts_say"
+    fn private(path: [u8], folder: bool) = "oh_private"
+    fn wav_read(path: [u8], mut out: [f32]) -> i32 = "oh_wav_read"
+
+    fn lexicon(which: i32, mut out: [u8]) -> u64 = "oh_lexicon"
+
+    fn omni_open(dir: [u8], ram_layers: i32, n_ctx: i32) -> u64 = "oh_omni_open"
+    fn omni_begin(h: u64, dir: [u8], prompt: std.ffi.CStr) -> i32 = "oh_omni_begin"
+    fn omni_unit(h: u64, seq: i64, pcm: [i16], only_listen: bool, mut text: [u8], mut info: [i32]) -> i32 = "oh_omni_unit"
+    fn omni_end(h: u64) = "oh_omni_end"
+    fn omni_close(h: u64) = "oh_omni_close"
+}

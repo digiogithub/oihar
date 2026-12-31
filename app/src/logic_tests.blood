@@ -103,3 +103,49 @@ test "an agent keeps its face" {
     let b = oihar.ui.face_of("sample")
     assert a.0 == b.0 && a.1 == b.1
 }
+
+test "calling Oihar is recognised however it is written" {
+    for t in ["Oihar, abre", "Oiha what is", "O hija, ¿qué tengo", "oija, ¿qué", "Oijar, mira", "Oi, borra"] { assert oihar.words.called(t) }
+    for t in ["Hoy a las nueve", "Oiga, señor", "Abre el navegador", "Open the terminal", "", "Otra cosa", "Hola"] { assert !oihar.words.called(t) }
+}
+
+test "the name is written properly" {
+    assert oihar.words.named("O hija, ¿qué tengo?") == "Oihar, ¿qué tengo?"
+    assert oihar.words.named("Oyhar, explain") == "Oihar, explain"
+    assert oihar.words.named("Hola") == "Hola"
+}
+
+test "the language of a phrase" {
+    assert oihar.words.tongue("Mueve la reunión a las once", .En) is .Es
+    assert oihar.words.tongue("Tell Marta I will be late", .Es) is .En
+    assert oihar.words.tongue("Docker", .En) is .En
+}
+
+test "sentences end at points, not inside numbers" {
+    assert oihar.words.sentence("Son 10.30. Bien") == .Some(10)
+    assert oihar.words.sentence("Son 10.30") is .None
+}
+
+test "text in another alphabet is not plausible" {
+    assert oihar.words.plausible("Tell Martha") && !oihar.words.plausible("Tell вил би") && !oihar.words.plausible(" . ")
+}
+
+test "lost accents come back and good text stays" {
+    provide { oihar.engine.Engine } {
+        let x = oihar.mend.Lexicon.load()
+        assert oihar.mend.mend(x, "as que no s lo que tienes ma ana por la ma ana.") == "así que no sé lo que tienes mañana por la mañana."
+        for t in ["No puedo ver tu calendario, pero puedes consultar tu agenda en el ordenador.", "¿Qué más quieres saber?", "La capital es París y el río es el Sena.", "Mi casa es la de al lado.", "Un contenedor de Docker comparte el kernel."] {
+            assert oihar.mend.mend(x, t) == t
+        }
+        assert oihar.mend.mend(x, "La capital es Par s y el r o es el Sena.") == "La capital es París y el río es el Sena."
+    }
+}
+
+test "a voice is compared by direction, not by loudness" {
+    let a: Vec<f32> = [1.0f32, 2.0f32]
+    let b: Vec<f32> = [2.0f32, 4.0f32]
+    let c: Vec<f32> = [-2.0f32, 1.0f32]
+    assert oihar.voice.cosine(a.view_of(), b.view_of()) > 0.999f32
+    assert std.f32.abs(oihar.voice.cosine(a.view_of(), c.view_of())) < 0.001f32
+    assert oihar.voice.cosine(a.view_of(), []) == 0.0f32
+}

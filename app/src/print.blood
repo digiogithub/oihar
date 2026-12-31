@@ -1,0 +1,112 @@
+/// The owner's voiceprint and the place of the models, under `~/.local/share/oihar`.
+///
+/// A voiceprint is biometric data: it stays on this machine, readable by its owner only.
+namespace oihar.print
+
+priv fn home() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if base.is_empty() { "${std.sys.Env.var("HOME") ?? ""}/.local/share/oihar" } else { "$base/oihar" }
+}
+
+/// `OIHAR_MODELS`, or the data folder.
+pub fn models() -> str needs { std.sys.Env } {
+    let given = std.sys.Env.var("OIHAR_MODELS") ?? ""
+    if given.is_empty() { "${home()}/models" } else { given }
+}
+
+pub fn parse(text: str) -> oihar.voice.Print {
+    let v: Vec<f32> = []
+    for w in text.split(" ") {
+        if (try std.num.parse_f64(w.trim())) is .Ok(x) { v.push(x.to_f32()) }
+    }
+    oihar.voice.Print { v: move v }
+}
+
+pub fn load() -> oihar.voice.Print needs { std.sys.Env, std.sys.Fs } {
+    parse(std.sys.Fs.read_text("${home()}/voiceprint") ?? "")
+}
+
+priv fn save(p: oihar.voice.Print) needs { oihar.engine.Engine, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(home())?
+    oihar.engine.Engine.private(home(), true)
+    let text = ""
+    for x in p.v { text.push("${x.to_f64()} ") }
+    let path = "${home()}/voiceprint"
+    std.sys.Fs.write_atomic(path, text)?
+    oihar.engine.Engine.private(path, false)
+}
+
+/// Learns the voice, or tells what is heard, from recordings.
+pub fn files(names: [str], learn: bool) -> u8 needs { oihar.engine.Engine, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let dir = models()
+    let who = oihar.engine.Engine.speaker_open(dir)
+    let asr: u64 = if learn { 1 } else { oihar.engine.Engine.asr_open(dir) }
+    let second: u64 = if learn { 0 } else { oihar.engine.Engine.second_open(dir) }
+    if who == 0 || asr == 0 {
+        std.sys.Stdio.eprintln("oihar: the voice models are missing in $dir")
+        return 1
+    }
+    let known = load()
+    let pcm: Vec<f32> = Vec.filled(16000 * 60, 0.0f32)
+    let face: Vec<f32> = Vec.filled(1024, 0.0f32)
+    let words: Vec<u8> = Vec.filled(4096, 0u8)
+    let sum: Vec<f32> = []
+    let used: u64 = 0
+    for name in names {
+        let n = oihar.engine.Engine.wav_read(name, mut pcm)
+        if n <= 0 {
+            std.sys.Stdio.eprintln("oihar: cannot read $name")
+            return 1
+        }
+        let len = n.to_u64()
+        // Some silence, so that the last word is complete.
+        for i in len..std.num.min(len + 16000, pcm.len()) { pcm[i] = 0.0f32 }
+        let voice: Vec<f32> = []
+        let first = len
+        let last = len
+        let vad = oihar.engine.Engine.vad_open(dir)
+        if vad == 0 {
+            std.sys.Stdio.eprintln("oihar: the voice detector is missing in $dir")
+            return 1
+        }
+        let blocks = std.num.min(len + 16000, pcm.len()) / 512
+        for b in 0..blocks { let _ = oihar.engine.Engine.vad_feed(vad, pcm.view_of()[b * 512..(b + 1) * 512]) }
+        oihar.engine.Engine.vad_flush(vad)
+        let start: u64 = 0
+        let size: u64 = 0
+        while oihar.engine.Engine.vad_next(vad, mut start, mut size) {
+            let from = std.num.min(start, len)
+            for i in from..std.num.min(from + size, len) { voice.push(pcm[i]) }
+            first = std.num.min(first, from - std.num.min(from, 4800))
+            last = std.num.min(from + size + 3200, len)
+        }
+        oihar.engine.Engine.vad_close(vad)
+        let dim = if voice.len() < 4000 { 0i32 } else { oihar.engine.Engine.speaker_embed(who, voice.view_of(), mut face) }
+        if dim <= 0 {
+            let _ = try std.sys.Stdio.write_out("$name: no voice\n")
+            continue
+        }
+        let d = dim.to_u64()
+        if learn {
+            if sum.len() == 0 { sum = Vec.filled(d, 0.0f32) }
+            for i in 0..d { sum[i] = sum[i] + face[i] }
+            used += 1
+            continue
+        }
+        let text = oihar.voice.hear(asr, second, pcm.view_of()[first..last], mut words)
+        let match_ = oihar.voice.cosine(face.view_of()[0..d], known.v.view_of())
+        let owner = if known.v.len() == 0 { "nobody enrolled" } else if match_ >= oihar.voice.SAME { "owner" } else { "another voice" }
+        let lang = if oihar.words.tongue(text, .Es) is .Es { "es" } else { "en" }
+        let _ = try std.sys.Stdio.write_out("$name: $owner ${(match_ * 100.0f32).to_i64()}%, $lang${if oihar.words.called(text) { ", called" } else { "" }}: $text\n")
+    }
+    if learn {
+        if used == 0 { return 1 }
+        let saved = try { save(oihar.voice.Print { v: move sum })?; true } catch { _ => false }
+        if !saved {
+            std.sys.Stdio.eprintln("oihar: could not save the voiceprint")
+            return 1
+        }
+        let _ = try std.sys.Stdio.write_out("Learned from $used recordings.\n")
+    }
+    0
+}

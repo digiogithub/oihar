@@ -141,13 +141,35 @@ state are part of v0.1.
 | M4 | Agent loop, Pando MCP, agentd, safety gate | Open an app and message an agent by voice, with confirmation when needed |
 | M5 | Screen understanding, settings, packaging | v0.1 |
 
-As of 2026-12-31, M3 is done, except perching on other windows, which was never in its exit
-criterion. The interface halves of M4 (conversation, confirmation card, list of agents) and M5
-(settings) are done and fed by a scripted demonstration. The next step is M2, which needs
-recordings of the owner.
+As of 2026-12-31:
 
-M0 and the linking half of M1 are done as a spike with synthetic speech; recordings of a real
-voice are pending.
+- **M0, M1**: done, also with recordings of the owner.
+- **M2**: built, and passes with recordings and virtual devices. Its exit test, a person with
+  loudspeakers and somebody else in the room, is pending.
+- **M3**: done, except perching on other windows, which was never in its exit test.
+- **M4, M5**: the interface halves are done (conversation, confirmation card, agents, settings).
+
+### M2, measured
+
+Nine quiet phrases of the owner in two languages, two with loudspeakers on, and one over a video in
+which other people speak English. Microphone and speaker were virtual, with the output fed back
+60 ms later. Voices of other people come from the public samples of the speech models.
+
+| Item | Result |
+|---|---|
+| Recognition (Parakeet v3) | only the name "Oihar", "Marta" as "Martha" and one accent wrong in the owner's phrases |
+| Speaker, owner | 54-88 % (enrolled with nine of those phrases); over the video, 37-62 % depending on where the phrase is cut |
+| Speaker, others | 19 public clips: -12 to 23 %; pieces of 1.6 s: up to 32 %; two pieces with only the video: 1 and 19 % |
+| Speaker, through echo cancellation | one owner phrase over noise fell to 26 % and would be rejected |
+| Speaker, threshold | 36 % |
+| Oihar hearing itself | never, in the answers logged |
+| Owner interrupts at full echo | 8 of 8; the first word is sometimes lost |
+| Somebody else interrupts | not tried: the clip used for it turned out to be the owner |
+| End of speech to voice | about 2 to 4 s, plus 0.6 s to be sure that the phrase ended |
+| Load, graphics memory, idle CPU | 8 s, 5.6 GB, 8 % of a core with the window open |
+
+The public clips were recorded with other microphones, which makes them easier to reject than somebody
+in the same room. That case is still to be tried.
 
 ## Useful ideas from actilo and opensky
 
