@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds a portable release into dist/: a tar.gz with the binary, the licences and the README, and its
-# checksum. It publishes nothing. The version is the one that the binary says.
+# Builds a portable release into dist/: a tar.gz with the binary, the licences and the README, a
+# .deb, and their checksums. It publishes nothing. The version is the one that the binary says.
 #   tools/release.sh
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,6 +16,7 @@ cp "$root/README.md" "$root/LICENSE" "$root/dist/$name/"
 cd "$root/dist"
 tar --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"
 sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+"$root/tools/deb.sh" "$name"
 # Back to the engines tuned for this machine.
 "$root/app/native/engines/build.sh" model
 ls -l "$name.tar.gz"

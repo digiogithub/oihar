@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Oihar
+GenericName=Voice companion
+GenericName[es]=Compañero de voz
+Comment=Talk with a local companion that acts on your desktop
+Comment[es]=Habla con un compañero local que actúa en tu escritorio
+Exec=oihar
+TryExec=oihar
+Icon=io.github.digiogithub.Oihar
+Terminal=false
+Categories=Utility;
+Keywords=voice;assistant;speech;voz;asistente;
+StartupNotify=false
+StartupWMClass=io.github.digiogithub.Oihar

@@ -97,8 +97,11 @@ images of the screen does not: do not describe planned parts as existing, in doc
 
 ## Layout
 
-- `tools/`: `release.sh` makes a portable archive in `dist/` and publishes nothing; `licences.sh`
-  collects third-party licences. Raise `VERSION` in `app/src/main.blood` first; tags are `vX.Y.Z`.
+- `tools/`: `release.sh` makes a portable archive and a `.deb` in `dist/` and publishes nothing;
+  `deb.sh` makes only the `.deb`, from an unpacked release; `licences.sh` collects
+  third-party licences. Raise `VERSION` in `app/src/main.blood` first; tags are `vX.Y.Z`.
+- `packaging/`: desktop entry and icon. Their name is the window's `app_id` (`shell.c`): keep them equal.
+  The PNG is the SVG at 256 px (`inkscape -w 256`).
 - `docs/`: brief, feasibility, `adr/`.
 - `blood.sh`: the pinned toolchain. Run it from `app/`: `check`, `test`, `lint`,
   `build oihar.main -o ../oihar`.

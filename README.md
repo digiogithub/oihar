@@ -54,9 +54,17 @@ The [releases](https://github.com/digiogithub/oihar/releases) are early test ver
 tar xzf oihar-*-linux-x86_64.tar.gz && cd oihar-*-linux-x86_64 && ./oihar
 ```
 
+On Debian, Ubuntu and Pop!_OS there is a package, which adds Oihar to the applications menu and brings
+in the libraries. Install the NVIDIA driver first, and enable `multiverse` on Ubuntu or `non-free` on
+Debian:
+
+```sh
+sudo apt install ./oihar_*_amd64.deb
+```
+
 They need glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39), PipeWire, a processor with AVX2, an
 NVIDIA card (Turing or later) with its driver, and the CUDA 12 runtime libraries (`libcublas.so.12`,
-`libcublasLt.so.12`, `libcudart.so.12`), which are not included. Models are separate: see Voice.
+`libcublasLt.so.12`, `libcudart.so.12`), which are not included in the archive. Models are separate: see Voice.
 
 ### Build
 
