@@ -1,4 +1,4 @@
-/// Acts: applications, web pages, agentd, the facts to remember and, through Pando, windows and the web.
+/// Acts: applications, web pages, agentd, the memory and, through Pando, windows and the web.
 ///
 /// Every action has two halves. `prepare` finds exactly what would be touched, without touching it,
 /// and `act` does it. What the person confirms is what `prepare` found.
@@ -7,19 +7,24 @@ namespace oihar.hands
 /// Pando as an MCP server on a pipe. It starts with the first need, and ends with Oihar.
 priv struct Link { child: mcp.process.Child, client: mcp.client.Client }
 
-pub struct Hands { priv link: Option<Link>, priv at: Places }
+pub struct Hands { priv link: Option<Link>, priv at: Places, pub book: oihar.memory.Book }
 
 /// Where things are. Read from the environment before the tasks start: they may not touch it.
-pub struct Places { pub home: str, pub shares: Vec<str> }
+pub struct Places {
+    pub home: str
+    pub shares: Vec<str>
+    /// Where Pando works: it decides the knowledge base. Empty: a folder of its own.
+    pub folder: str
+}
 
-pub fn Places.find() -> Places needs { std.sys.Env } {
+pub fn Places.find(folder: str) -> Places needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? ""
     let mine = std.sys.Env.var("XDG_DATA_HOME") ?? ""
     let shares: Vec<str> = [if mine.is_empty() { "$home/.local/share" } else { move mine }, "$home/.local/share/flatpak/exports/share"]
     let shared = std.sys.Env.var("XDG_DATA_DIRS") ?? ""
     for d in (if shared.is_empty() { "/usr/local/share:/usr/share" } else { move shared }).split(":") { if d.starts_with("/") { shares.push(d.clone()) } }
     shares.push("/var/lib/flatpak/exports/share")
-    Places { home: oihar.print.home(), shares: move shares }
+    Places { home: oihar.print.home(), shares: move shares, folder: folder.clone() }
 }
 
 pub enum Plan {
@@ -35,7 +40,10 @@ pub enum Plan {
     Inbox
     Reply { id: str, from: str, text: str }
     Remember { fact: str }
-    Forget { fact: str }
+    Forget { id: u64, fact: str }
+    Recall { query: str }
+    Teach { routine: oihar.memory.Routine }
+    Unlearn { name: str }
 }
 
 pub struct Window { pub app: str, pub id: str, pub name: str, pub title: str }
@@ -43,7 +51,7 @@ pub struct App { pub id: str, pub names: Vec<str>, pub shown: str }
 pub struct Element { pub ref: str, pub role: str, pub label: str }
 pub struct Mail { pub id: str, pub from: str, pub text: str }
 
-pub fn Hands.new(at: Places) -> Hands { Hands { link: .None, at: at.clone() } }
+pub fn Hands.new(at: Places) -> Hands needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } { Hands { link: .None, at: at.clone(), book: oihar.memory.Book.open(at.home) } }
 
 /// The longest text that can be confirmed: the card must show all of it.
 pub const LONGEST: u64 = 400
@@ -268,10 +276,11 @@ pub fn elements(text: str) -> Vec<Element> {
     out
 }
 
-priv fn connect(home: str) -> Option<Link> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    // Its own folder: Pando leaves files where it works.
-    let dir = "$home/pando"
-    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => { return .None } }
+priv fn connect(home: str, folder: str) -> Option<Link> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    // Pando leaves files where it works. A folder that the person chose is never created.
+    let dir = if folder.is_empty() { "$home/pando" } else { folder.clone() }
+    if folder.is_empty() { try { std.sys.Fs.make_dir_all(dir)? } catch { _ => { return .None } } }
+    if !(std.sys.Fs.exists(dir) ?? false) { return .None }
     let cmd = std.sys.command("pando")
     for a in ["mcp-server", "--no-http"] { std.sys.arg(mut cmd, a) }
     std.sys.in_dir(mut cmd, dir)
@@ -292,15 +301,16 @@ priv fn drop_link(move link: Link) needs { std.sys.Process } {
 /// Starts Pando ahead of need. False when it is not there.
 pub fn Hands.warm(mut h: Hands) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     if h.link is .Some(_) { return true }
-    let fresh = connect(h.at.home)
+    let fresh = connect(h.at.home, h.at.folder)
     let ok = fresh is .Some(_)
     let old = std.mem.replace(mut h.link, move fresh)
     if move old is .Some(l) { drop_link(move l) }
     ok
 }
 
-pub fn Hands.close(move h: Hands) needs { std.sys.Process } {
-    let Hands { link, .. } = move h
+pub fn Hands.close(move h: Hands) needs { oihar.engine.Engine, std.sys.Process } {
+    let Hands { link, book, .. } = move h
+    oihar.memory.Book.close(move book)
     if move link is .Some(l) { drop_link(move l) }
 }
 
@@ -482,31 +492,81 @@ priv fn inbox() -> Result<Vec<Mail>, str> needs { std.sys.Process } {
     }
 }
 
-// ---- Facts
+// ---- Long-term memory
 
-priv fn Hands.facts_file(h: Hands) -> str { "${h.at.home}/facts" }
+/// Makes Pando work in another folder from now on.
+pub fn Hands.move_to(mut h: Hands, folder: str) needs { std.sys.Process } {
+    if h.at.folder == folder { return }
+    h.at.folder = folder.clone()
+    let old = std.mem.replace(mut h.link, .None)
+    if move old is .Some(l) { drop_link(move l) }
+}
 
-pub fn Hands.facts(h: Hands) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    for l in (std.sys.Fs.read_text(h.facts_file()) ?? "").lines() { if !l.trim().is_empty() { out.push(l.trim().clone()) } }
+/// Takes the notes out of the knowledge bases that are no longer used: a note that is forgotten
+/// later would stay there.
+priv fn Hands.leave(mut h: Hands, d: oihar.voice.Desk, turn: u64) needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let here = h.at.folder.clone()
+    for s in h.book.sent() {
+        if s.at == here { continue }
+        h.move_to(s.at)
+        let gone = !s.at.is_empty() && !(std.sys.Fs.exists(s.at) ?? true)
+        if gone || h.pando("kb_delete_document", [("file_path", s.path.clone())], d, turn) is .Ok(_) { h.book.settled(s.at, s.path, .None) }
+    }
+    h.move_to(here)
+}
+
+/// Brings Pando's knowledge base up to date with the notes. What fails is tried again the next time.
+pub fn Hands.store(mut h: Hands, d: oihar.voice.Desk, turn: u64) -> u64 needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    h.leave(d, turn)
+    let at = h.at.folder.clone()
+    let owed = h.book.owed(at)
+    let done: u64 = 0
+    for doc in owed.0 {
+        if h.pando("kb_add_document", [("file_path", doc.0.clone()), ("content", doc.1.clone())], d, turn) is .Err(_) { return done }
+        h.book.settled(at, doc.0, .Some(doc.1.clone()))
+        done += 1
+    }
+    for path in owed.1 {
+        if h.pando("kb_delete_document", [("file_path", path.clone())], d, turn) is .Err(_) { return done }
+        h.book.settled(at, path, .None)
+        done += 1
+    }
+    done
+}
+
+/// The pieces of text in the answer of `kb_search_documents`.
+pub fn passages(text: str) -> str {
+    let out = ""
+    for l in text.lines() {
+        let at = l.find("chunk_content: ") ?? { continue }
+        let t = l[at + 15..l.len()].trim().clone()
+        let plain = if t.starts_with("\"") { quoted(t) } else { move t }
+        // A document can be long, and there are five.
+        out.push("${plain[0..plain.floor_char_boundary(std.num.min(plain.len(), 500))].trim()}\n\n")
+    }
     out
 }
 
-priv fn Hands.keep(h: Hands, facts: Vec<str>) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
-    try {
-        std.sys.Fs.make_dir_all(h.at.home)?
-        oihar.engine.Engine.private(h.at.home, true)
-        std.sys.Fs.write_atomic(h.facts_file(), "${std.text.join(facts, "\n")}\n")?
-        oihar.engine.Engine.private(h.facts_file(), false)
-        true
-    } catch { _ => false }
+priv fn Hands.routine(h: Hands, name: str) -> Option<oihar.memory.Routine> needs { std.sys.Fs } {
+    let all = h.book.routines()
+    let scores: Vec<u64> = []
+    for r in all { scores.push(likeness(oihar.acts.plain(r.name), oihar.acts.plain(name))) }
+    if best(scores) is .Some(i) { .Some(all[i].clone()) } else { .None }
+}
+
+/// The calls of a routine, which pass one by one through the gate.
+pub fn Hands.steps(h: Hands, name: str) -> Result<Vec<oihar.acts.Call>, str> needs { std.sys.Fs } {
+    let .Some(r) = h.routine(name) else { return .Err("no routine has that name.") }
+    let out: Vec<oihar.acts.Call> = []
+    for s in r.steps { match oihar.acts.step(s) { .Ok(c) => { out.push(c.clone()) }, .Err(e) => { return .Err("the routine is damaged: $e") } } }
+    .Ok(move out)
 }
 
 // ---- The two halves
 
 priv fn one_line(text: str) -> str { text.replace("\r", " ").replace("\n", " ").trim().clone() }
 
-pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn: u64) -> Result<Plan, str> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn: u64) -> Result<Plan, str> needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     for a in c.args { if a.1.len() > LONGEST { return .Err("the text is too long to be confirmed by voice.") } }
     let n = c.name
     if n == "open_app" { return find_app(c.arg("name"), h.at.shares) }
@@ -520,7 +580,21 @@ pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn
     if n == "search_web" { return .Ok(.Search { query: one_line(c.arg("query")) }) }
     if n == "list_agents" { return .Ok(.Agents) }
     if n == "read_messages" { return .Ok(.Inbox) }
-    if n == "remember" { return .Ok(.Remember { fact: one_line(c.arg("fact")) }) }
+    if n == "remember" {
+        if oihar.memory.secret(c.arg("fact"), false) { return .Err("Oihar does not keep passwords, codes or card numbers.") }
+        return .Ok(.Remember { fact: one_line(c.arg("fact")) })
+    }
+    if n == "search_memory" { return .Ok(.Recall { query: one_line(c.arg("query")) }) }
+    if n == "save_routine" {
+        let r = oihar.memory.Routine { name: one_line(c.arg("name")).replace("`", ""), steps: [] }
+        if oihar.memory.slug(r.name).is_empty() { return .Err("the routine needs a name.") }
+        for l in c.arg("steps").lines() {
+            if l.trim().is_empty() { continue }
+            match oihar.acts.step(l.replace("`", "")) { .Ok(_) => { r.steps.push(one_line(l.replace("`", ""))) }, .Err(e) => { return .Err(e) } }
+        }
+        if r.steps.len() == 0 || r.steps.len() > 8 { return .Err("a routine has from one to eight actions.") }
+        return .Ok(.Teach { routine: move r })
+    }
     if n == "message_agent" {
         let all = match crew() { .Ok(l) => l, .Err(e) => { return .Err(e) } }
         return match find_agent(all, c.arg("agent")) { .Ok(to) => .Ok(.Send { to, text: c.arg("message") }), .Err(e) => .Err(e) }
@@ -531,10 +605,9 @@ pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn
         return .Err("no message has that number.")
     }
     if n == "forget" {
-        let all = h.facts()
-        let scores: Vec<u64> = []
-        for f in all { scores.push(likeness(oihar.acts.plain(f), oihar.acts.plain(c.arg("fact")))) }
-        return if best(scores) is .Some(i) { .Ok(.Forget { fact: all[i].clone() }) } else { .Err("no saved fact is that one.") }
+        let said = c.arg("fact")
+        if h.routine(said) is .Some(r) { return .Ok(.Unlearn { name: r.name.clone() }) }
+        return if h.book.find(said) is .Some(x) { .Ok(.Forget { id: x.id, fact: x.text.clone() }) } else { .Err("no saved fact is that one.") }
     }
     if n == "read_window" || n == "press" || n == "write_text" {
         let w = match h.find_window(c.arg("window"), d, turn) { .Ok(w) => w, .Err(e) => { return .Err(e) } }
@@ -557,7 +630,13 @@ pub fn describe(p: Plan, l: oihar.model.Lang) -> (str, str) {
         .Page { address } => (oihar.model.say(l, "¿Abro esta página?", "Shall I open this page?"), address.clone()),
         .Search { query } => (oihar.model.say(l, "¿Busco esto en internet?", "Shall I search for this?"), query.clone()),
         .Remember { fact } => (oihar.model.say(l, "¿Lo guardo?", "Shall I save it?"), fact.clone()),
-        .Forget { fact } => (oihar.model.say(l, "¿Lo olvido?", "Shall I forget it?"), fact.clone()),
+        .Forget { fact, .. } => (oihar.model.say(l, "¿Lo olvido?", "Shall I forget it?"), fact.clone()),
+        .Unlearn { name } => (oihar.model.say(l, "¿Olvido la rutina?", "Forget the routine?"), name.clone()),
+        .Teach { routine } => {
+            let what: Vec<str> = []
+            for i in 0..routine.steps.len() { what.push("${i + 1}. ${oihar.acts.step_words(routine.steps[i], l)}") }
+            (oihar.model.say(l, "¿Guardo la rutina?", "Save the routine?"), "${routine.name}: ${std.text.join(what, " ")}")
+        },
         _ => (oihar.model.say(l, "¿Lo hago?", "Shall I do it?"), ""),
     }
 }
@@ -572,7 +651,9 @@ pub fn question(p: Plan, l: oihar.model.Lang) -> str {
         .Page { address } => oihar.model.say(l, "Voy a abrir ${oihar.acts.site(address) ?? "una página"}", "I am about to open ${oihar.acts.site(address) ?? "a page"}"),
         .Search { query } => oihar.model.say(l, "Voy a buscar: $query", "I am about to search for: $query"),
         .Remember { fact } => oihar.model.say(l, "Voy a guardar: $fact", "I am about to save: $fact"),
-        .Forget { fact } => oihar.model.say(l, "Voy a olvidar: $fact", "I am about to forget: $fact"),
+        .Unlearn { name } => oihar.model.say(l, "Voy a olvidar la rutina $name", "I am about to forget the routine $name"),
+        .Teach { routine } => oihar.model.say(l, "Voy a guardar la rutina ${routine.name}. Mira los pasos", "I am about to save the routine ${routine.name}. Look at its steps"),
+        .Forget { fact, .. } => oihar.model.say(l, "Voy a olvidar: $fact", "I am about to forget: $fact"),
         _ => oihar.model.say(l, "Voy a hacerlo", "I am about to do it"),
     }
     let end: [u8] = what
@@ -635,17 +716,23 @@ pub fn Hands.act(mut h: Hands, p: Plan, d: oihar.voice.Desk, turn: u64) -> Resul
             .Err(e) => .Err(e),
         },
         .Reply { id, from, text } => match run("agentd", ["reply", "--no-autostart", "--", id.clone(), text.clone()], 10) { .Ok(_) => .Ok("Done: the answer was sent to ${after_at(from)}."), .Err(e) => .Err(e) },
-        .Remember { fact } => {
-            let all = h.facts()
-            if all.contains(fact) { return .Ok("Done: it was already saved.") }
-            if all.len() >= 60 { return .Err("the memory is full: something must be forgotten first.") }
-            all.push(fact.clone())
-            if h.keep(all) { .Ok("Done: saved.") } else { .Err("it could not be saved.") }
+        .Remember { fact } => match h.book.add(oihar.memory.Draft { kind: "fact", subject: "", text: fact.clone(), replaces: 0 }, true) {
+            .Known => .Ok("Done: it was already saved."),
+            .Failed => .Err("it could not be saved."),
+            _ => .Ok("Done: saved."),
         },
-        .Forget { fact } => {
-            let all = h.facts()
-            all.retain({ f => f != fact })
-            if h.keep(all) { .Ok("Done: forgotten.") } else { .Err("it could not be deleted.") }
+        .Forget { id, .. } => {
+            if !h.book.forget(id) { return .Err("it could not be deleted.") }
+            let _ = h.store(d, turn)
+            .Ok("Done: forgotten.")
         },
+        .Recall { query } => {
+            let told: Set<u64> = Set.new()
+            let near = h.book.recall(query, 5, mut told)
+            let old = match h.pando("kb_search_documents", [("query", query.clone())], d, turn) { .Ok(t) => passages(t), .Err(_) => "" }
+            .Ok(if near.len() == 0 && old.is_empty() { "Nothing about that is saved." } else { "Notes of the user:\n${std.text.join(near, "\n")}\n\nDocuments:\n$old" })
+        },
+        .Teach { routine } => if h.book.keep_routine(routine) { .Ok("Done: the routine ${routine.name} is saved. The user starts it by saying its name.") } else { .Err("it could not be saved.") },
+        .Unlearn { name } => if h.book.drop_routine(name) { .Ok("Done: the routine $name is forgotten.") } else { .Err("it could not be deleted.") },
     }
 }

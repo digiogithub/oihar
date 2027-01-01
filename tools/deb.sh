@@ -33,7 +33,7 @@ Priority: optional
 Homepage: https://github.com/digiogithub/oihar
 Installed-Size: $(du -sk "$tree/usr" | cut -f1)
 Depends: libc6 (>= 2.38), libstdc++6 (>= 12), libgcc-s1, libgomp1, libwayland-client0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libcuda1 | libcuda.so.1, libcublas12$nvidia, libcublaslt12$nvidia, libcudart12$nvidia
-Recommends: pipewire, xdg-utils, libgtk-3-bin
+Recommends: pipewire, xdg-utils, libgtk-3-bin, zenity
 Description: local-first voice companion for the Wayland desktop
  An animated character that listens, answers aloud in Spanish or English and
  acts on the desktop, with a language model that runs on this computer.

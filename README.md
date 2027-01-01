@@ -95,6 +95,7 @@ Put the models in `~/.local/share/oihar/models` (or `OIHAR_MODELS`), about 22 GB
 | `asr-second/` | `sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11` |
 | `tts/` | `sherpa-onnx-supertonic-3-tts-int8-2026-05-11` |
 | `vad.onnx`, `speaker.onnx` | `silero_vad.onnx`, `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx` |
+| `memory.gguf` | `granite-embedding-107m-multilingual-Q8_0.gguf`, from `bartowski/granite-embedding-107m-multilingual-GGUF`. Without it, notes are not found by meaning |
 | `omni/` | from `openbmb/MiniCPM-o-5_5-gguf`: `llm.gguf` (Q4_K_M); `audio.gguf` too if the model should hear you |
 
 ```sh
@@ -119,12 +120,26 @@ about half a second later. Confirmations never depend on the sound.
 | "What is in the notes window?", "press Save", "write milk in the list" | [Pando](https://github.com/digiogithub/pando) in the `PATH` |
 | "Will it rain tomorrow?" | Pando; the search goes out to the internet |
 | "What are my agents doing?", "tell the garden agent to stop" | [agentd](https://github.com/digiogithub/agentd) in the `PATH` |
-| "Remember that I take the bus on Fridays", "forget it" | nothing: `~/.local/share/oihar/facts` |
+| "Remember that I take the bus on Fridays", "forget it" | nothing |
+| "When I say cinema mode, open Kodi and look for what is on tonight", then "cinema mode" | what each step needs |
+| "Who runs the Faro project?" | Pando, and its knowledge base |
 
 Pressing, writing, sending and forgetting always ask. A card shows exactly what will happen and a
 number: say "go ahead" and the number, or press Cancel. Only the enrolled voice can confirm, so run
 `oihar enroll` first. `./oihar type` holds the same conversation from the keyboard, for development:
 there anybody at the keyboard can confirm.
+
+### Memory
+
+Oihar takes notes of what you tell it, without being asked: it reads each conversation again when it is
+over. Only your voice counts, so it needs `oihar enroll`. What you ask it to remember is saved at once.
+Passwords are not kept. Everything is in plain files under `~/.local/share/oihar/memory`, written as you
+speak, so turning the computer off loses nothing.
+
+The Memory view shows every note and routine, to pin or forget them, and turns the notes off. There you
+also choose the folder where Pando works: its knowledge base is the long-term memory, where Oihar
+searches and keeps a copy of the notes, in `oihar/`. By default it is a private one. **If you choose a
+folder that is a repository or is shared, your notes go there too.**
 
 ### Interface
 

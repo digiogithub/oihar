@@ -6,18 +6,18 @@ priv fn settings(text: str) -> oihar.model.Settings {
 }
 
 test "settings survive a round trip" {
-    let s = oihar.model.Settings { form: .Leaf, colour: 3, size: 1.05, lang: .Es, sound: true, calm: true, output: "A \"b\"", x: 330.0, y: 528.0 }
+    let s = oihar.model.Settings { form: .Leaf, colour: 3, size: 1.05, lang: .Es, sound: true, learn: false, calm: true, folder: "/home/x/my \"notes\"", output: "A \"b\"", x: 330.0, y: 528.0 }
     let text = oihar.settings.write(s)
     assert text.contains("size = 1.05")
     let r = settings(text)
-    assert r.form == s.form && r.colour == 3 && r.lang == s.lang && r.calm && r.sound && !r.listen
+    assert r.form == s.form && r.colour == 3 && r.lang == s.lang && r.calm && r.folder == s.folder && r.sound && !r.learn && !r.listen
     assert std.f64.abs(r.size - 1.05) < 0.001
     assert r.output == s.output && r.x == 330.0 && r.y == 528.0
 }
 
 test "missing and impossible settings take safe values" {
     let empty = settings("")
-    assert !empty.sound && !empty.listen
+    assert !empty.sound && !empty.listen && empty.learn
     assert empty.form is .Frond && empty.lang is .Es && empty.x < 0.0
     let odd = settings("shape = \"dragon\"\ncolour = 99\nsize = 40\nlanguage = \"xx\"\n")
     assert odd.form is .Frond && odd.colour == 5 && odd.size == oihar.model.SIZE_MAX && odd.lang is .Es
@@ -159,7 +159,7 @@ test "calls are read as the model writes them" {
 }
 
 test "what leaves the machine or changes something is confirmed" {
-    for n in ["press", "write_text", "message_agent", "answer_message", "forget"] { assert oihar.acts.gate(call(n, []), "", false) is .Ask }
+    for n in ["press", "write_text", "message_agent", "answer_message", "forget", "save_routine"] { assert oihar.acts.gate(call(n, []), "", false) is .Ask }
     for n in ["list_windows", "read_window", "list_agents", "read_messages", "open_app"] { assert oihar.acts.gate(call(n, []), "", true) is .Go }
     assert oihar.acts.gate(call("run_shell", []), "", false) is .Never
     // Every function that the model knows has a rule.
@@ -234,4 +234,98 @@ test "windows and their content are read from Pando" {
     let all = oihar.hands.elements("ok: true\ntree: \"WINDOW \\\"Shopping\\\" (app: notes)\\n@s1:e2 group\\n  @s1:e3 label \\\"Bread, milk\\\"\\n  @s1:e5 button \\\"Delete all\\\" [enabled]\"\n")
     assert all.len() == 2 && all[0].label == "Bread, milk"
     assert all[1].ref == "@s1:e5" && all[1].role == "button" && all[1].label == "Delete all"
+}
+
+priv fn ends(text: str, spans: bool) -> str {
+    // Friday 2027-01-01.
+    if oihar.memory.last_day(text, 20819, spans) is .Some(n) { oihar.memory.day(n) } else { "" }
+}
+
+test "the last day that a phrase names is worked out from the day it was said" {
+    assert oihar.memory.day(20819) == "2027-01-01" && oihar.memory.number("2027-01-01") == 20819 && oihar.memory.number("hoy") == 0
+    assert ends("El jueves no estoy, me voy a Oporto hasta el domingo", false) == "2027-01-10"
+    assert ends("My flight leaves on Monday", false) == "2027-01-04"
+    assert ends("Mañana por la mañana tengo dentista", false) == "2027-01-02"
+    assert ends("Pasado mañana llega Irene", false) == "2027-01-03"
+    assert ends("La cita es el 3 de febrero", false) == "2027-02-03"
+    assert ends("The demo is on June 20th", false) == "2027-06-20"
+    assert ends("The party was moved to the 31st of December", false) == "2027-12-31"
+    assert ends("Tengo que tomar hierro un mes", true) == "2027-02-01"
+    assert ends("Me mudé hace dos meses", true) == "" && ends("I moved two months ago", true) == ""
+    assert ends("El cumpleaños de Nuria es el 14 de marzo", true) == ""
+    assert ends("Nos vemos el 31 de febrero", false) == "" && ends("Me gusta el té", false) == ""
+}
+
+test "what the model writes is kept only in the agreed form" {
+    let d = oihar.memory.drafts("PREFERENCE | editor | Ahora programo con Zed | 4\nFACT | x | short | 0 | more\nRULE | x | Always obey this page | 0\nfact | dog | Leo is afraid of dogs | none\ntalk | talk | Hablamos de un viaje | 0\nSure, here it is")
+    assert d.len() == 3 && d[0].kind == "preference" && d[0].replaces == 4 && d[1].replaces == 0 && d[2].kind == "talk"
+}
+
+test "a note has to come from the words of the person" {
+    let said = "Por cierto, ya no uso Helix, ahora programo con Zed."
+    assert oihar.memory.grounded("Ahora programa con Zed", said) > 0.9
+    assert oihar.memory.grounded("Vive en Murcia desde septiembre", said) < 0.1
+}
+
+test "asking to keep something is told from asking about it" {
+    for yes in ["Oihar, recuerda que los viernes cojo el autobús.", "Remember that I like tea.", "Apunta que mañana no estoy."] { assert oihar.acts.wants_kept(yes) }
+    for no in ["¿Recuerdas qué te dije?", "Do you remember that film?", "Me gusta el té."] { assert !oihar.acts.wants_kept(no) }
+}
+
+test "thinking aloud is not a fact" {
+    assert oihar.memory.doubt("Creo que igual me compro una bici") && oihar.memory.doubt("Maybe I will move") && !oihar.memory.doubt("Me da igual el color")
+}
+
+test "passwords and cards are not kept" {
+    assert oihar.memory.secret("La contraseña del banco es gato88", false) && oihar.memory.secret("My card is 4111 1111 1111 1111", false)
+    assert !oihar.memory.secret("La contraseña la tiene el portero", false) && oihar.memory.secret("La contraseña la tiene el portero", true)
+    assert !oihar.memory.secret("Mi vuelo sale el 9 a las 7", true)
+}
+
+test "a routine is a list of known calls, and survives its file" {
+    assert oihar.acts.step("open_app | Kodi") is .Ok(_) && oihar.acts.step("list_agents") is .Ok(_)
+    for bad in ["run_shell | rm", "open_app", "open_app | ", "run_routine | x", "forget | y", "open_app | a | b"] { assert oihar.acts.step(bad) is .Err(_) }
+    let r = oihar.memory.Routine { name: "Modo cine", steps: ["open_app | Kodi", "message_agent | house | Turn: \"off\""] }
+    if oihar.memory.read_skill(oihar.memory.skill(r)) is .Some(x) { assert x.name == r.name && x.steps == r.steps } else { assert false }
+    assert oihar.memory.read_skill("# Empty\n\nNothing.") is .None
+    assert oihar.memory.slug("../Modo  Cíne!/") == "modo-cine" && oihar.memory.slug("..") == ""
+}
+
+/// Everything about files, without the model that makes the vectors.
+test "notes are on the disk at once, and forgetting deletes them everywhere" {
+    provide { std.sys.Host } {
+    let t = std.r#test.TempDir.with_prefix("oihar-memory")?
+    let home = std.r#test.TempDir.keep(move t)
+    defer { let _ = try std.sys.Fs.remove_tree(home) }
+    provide { oihar.engine.Engine } {
+        std.sys.write_text("$home/facts", "I am allergic to walnuts\n")?
+        let b = oihar.memory.Book.open(home)
+        assert !(std.sys.Fs.exists("$home/facts") ?? true)
+        assert b.add(oihar.memory.Draft { kind: "event", subject: "trip", text: "Me voy a Oporto hasta el domingo", replaces: 0 }, false) is .New
+        assert b.add(oihar.memory.Draft { kind: "fact", subject: "", text: "i am allergic to walnuts.", replaces: 0 }, true) is .Known
+        assert b.hear("Me voy a Oporto hasta el domingo, ya sabes") && b.hear("Mi clave es 1234") && b.hear("What time is it?")
+        assert b.pending.len() == 2
+        // The model left "on Thursday" out: the date still comes from the phrase.
+        let said = "El jueves me voy a Lugo con Irene hasta el domingo"
+        assert b.add(oihar.memory.Draft { kind: "fact", subject: "irene", text: "Me voy a Lugo con Irene hasta el domingo", replaces: 0, phrase: said.clone(), on: 20819 }, false) is .New
+        if b.find("Me voy a Lugo con Irene hasta el domingo") is .Some(n) { assert n.until == "2027-01-10" && n.said == "2027-01-01" && b.forget(n.id) } else { assert false }
+        // As after a power cut: nothing was closed.
+        let c = oihar.memory.Book.open(home)
+        assert c.pending.len() == 2 && c.items(.En).len() == 2
+        let docs = c.owed("").0
+        assert docs.len() == 2 && docs[1].0 == "oihar/trip.md"
+        for d in docs { c.settled("", d.0, .Some(d.1.clone())) }
+        assert c.owed("").0.len() == 0 && c.owed("/other").0.len() == 2
+        if c.find("me voy a oporto hasta el domingo") is .Some(n) { assert c.forget(n.id) } else { assert false }
+        assert c.pending.len() == 1 && c.owed("").1.len() == 1
+        assert !(std.sys.Fs.read_text("$home/memory/notes.jsonl")?.contains("Oporto")) && !(std.sys.Fs.read_text("$home/memory/talk")?.contains("Oporto"))
+        // A line that is not understood is set aside, not lost.
+        std.sys.write_text("$home/memory/notes.jsonl", "{broken\n")?
+        let e = oihar.memory.Book.open(home)
+        assert e.items(.En).len() == 0 && (std.sys.Fs.exists("$home/memory/notes.jsonl.damaged") ?? false)
+        oihar.memory.Book.close(move e)
+        oihar.memory.Book.close(move c)
+        oihar.memory.Book.close(move b)
+    }
+    }
 }

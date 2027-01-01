@@ -1,7 +1,7 @@
 /// Command line.
 namespace oihar
 
-priv const VERSION: str = "0.1.0-alpha.1"
+priv const VERSION: str = "0.1.0-alpha.2"
 
 priv const HELP: str = "Oihar, a voice companion for the desktop. In development.
 
@@ -11,7 +11,7 @@ priv const HELP: str = "Oihar, a voice companion for the desktop. In development
   oihar hear FILE...    say what is understood in WAV recordings, and by whom
   oihar type            talk by keyboard, one phrase per line of the input
   oihar version         say which version this is
-  oihar shot VIEW FILE  draw a view to a PNG: moods, talk, agents, look, bubble, ask
+  oihar shot VIEW FILE  draw a view to a PNG: moods, talk, agents, memory, look, bubble, ask
 "
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {

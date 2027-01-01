@@ -40,5 +40,8 @@ pub shareable extern service Engine {
     fn think_close(h: u64) = "oh_think_close"
     fn hearing_open(dir: [u8]) -> u64 = "oh_hearing_open"
     fn hearing_close(h: u64) = "oh_hearing_close"
+    fn embed_open(dir: [u8]) -> u64 = "oh_embed_open"
+    fn embed(h: u64, text: [u8], mut out: [f32]) -> i32 = "oh_embed"
+    fn embed_close(h: u64) = "oh_embed_close"
     fn dice(below: u32) -> u32 = "oh_dice"
 }

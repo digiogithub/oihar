@@ -19,6 +19,9 @@ priv const CONFIRM_MS: u64 = 40000
 /// After this long without talking, a conversation is over and is forgotten.
 priv const FORGET_MS: u64 = 600_000
 
+/// How often it puts its memory in order while nobody talks.
+priv const CHORES_MS: u64 = 1_800_000
+
 /// Something the owner said to Oihar.
 pub struct Job {
     pub text: str
@@ -36,6 +39,14 @@ pub struct Desk {
     pub listen: std.sync.Atomic<bool>
     /// The model hears the phrase, besides reading it.
     pub sound: std.sync.Atomic<bool>
+    /// It may take notes without being asked.
+    pub learn: std.sync.Atomic<bool>
+    /// Read the conversation again now, without waiting for it to be over. For development.
+    pub review: std.sync.Atomic<bool>
+    /// The language of the windows.
+    pub spanish: std.sync.Atomic<bool>
+    /// Changes made in the Memory view.
+    pub edits: std.sync.Channel<oihar.model.Edit>
     pub quit: std.sync.Atomic<bool>
     /// Goes up when an answer must stop: a new phrase or an interruption.
     pub turn: std.sync.Atomic<u64>
@@ -53,6 +64,10 @@ pub fn Desk.new() -> Desk {
         jobs: std.sync.Channel.new(8)
         listen: std.sync.Atomic.new(false)
         sound: std.sync.Atomic.new(false)
+        learn: std.sync.Atomic.new(false)
+        review: std.sync.Atomic.new(false)
+        spanish: std.sync.Atomic.new(false)
+        edits: std.sync.Channel.new(16)
         quit: std.sync.Atomic.new(false)
         turn: std.sync.Atomic.new(0u64)
         open_until: std.sync.Atomic.new(0u64)
@@ -62,7 +77,8 @@ pub fn Desk.new() -> Desk {
 }
 
 pub fn Desk.release(move d: Desk) {
-    let Desk { signals, jobs, .. } = move d
+    let Desk { signals, jobs, edits, .. } = move d
+    std.sync.Channel.release(move edits)
     std.sync.Channel.release(move signals)
     std.sync.Channel.release(move jobs)
 }
@@ -296,6 +312,8 @@ priv struct Mind {
     /// Everything that the person said in it.
     said: str = ""
     last: u64 = 0
+    /// Notes that this conversation has read already.
+    told: Set<u64>
 }
 
 /// Says one sentence. False when it was interrupted.
@@ -446,11 +464,16 @@ priv fn Mind.tune(mut m: Mind, d: Desk, dir: str) needs { oihar.engine.Engine } 
 /// The model tends to keep the language of the conversation, not that of the last phrase.
 priv fn tongue_note(l: oihar.model.Lang) -> str { if l is .Es { "Answer in Spanish of Spain." } else { "Answer in English." } }
 
-/// The time, and in the first phrase also what the person asked to remember and who can get messages.
-priv fn context(facts: Vec<str>, crew: str, lang: oihar.model.Lang) -> str needs { std.sys.Clock } {
+/// The time, the notes that have to do with the phrase and, in the first one, who can get messages and the routines.
+priv fn context(facts: Vec<str>, crew: str, routines: str, notes: bool, said: str, lang: oihar.model.Lang) -> str needs { std.sys.Clock } {
     let now = try { std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "It is %H:%M on %A %e %B %Y") } catch { _ => "" }
-    let more = if facts.len() == 0 { "" } else { " The user asked you to remember: ${std.text.join(facts, "; ")}." }
+    let more = if facts.len() == 0 { "" } else { " The user told you before: ${std.text.join(facts, "; ")}." }
+    if !routines.is_empty() { more.push(" Routines of the user: $routines.") }
     if !crew.is_empty() { more.push(" Agents running now: $crew.") }
+    if !notes { more.push(" Nothing that the user tells you is saved unless you call remember: never say otherwise.") }
+    // Far from the question, in the instructions, the model did not follow this.
+    if oihar.acts.wants_kept(said) { more.push(" The user asks you to save something: call remember.") }
+    if said.contains("?") { more.push(" If this is about the user's people, things, projects or documents and the answer is not here, call search_memory before answering.") }
     "[$now.$more ${tongue_note(lang)}]\n"
 }
 
@@ -466,20 +489,28 @@ priv fn Mind.answer(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, job: Job) ->
     let now = oihar.engine.Engine.now_ms()
     let facts: Vec<str> = []
     let crew = ""
+    let routines = ""
     if !m.live || now > m.last + FORGET_MS || oihar.engine.Engine.think_free(m.brain) < 3000 {
         oihar.engine.Engine.think_begin(m.brain)
         m.live = true
         m.read = false
         m.said = ""
-        facts = h.facts()
+        m.told = Set.new()
+        facts = h.book.always(mut m.told)
+        let names: Vec<str> = []
+        for r in h.book.routines() { names.push(r.name.clone()) }
+        routines = std.text.join(names, ", ")
         // With the names at hand, the model understands "abri" as "brik".
         crew = oihar.hands.crew_names()
     }
     m.said.push(" ${job.text}")
+    for f in h.book.recall(job.text, 5, mut m.told) { facts.push(f.clone()) }
+    // Written before answering: a power cut must not lose it.
+    if m.knows && d.learn.load(.Acquire) && !h.book.hear(job.text) { let _ = d.signals.try_send(.Note { text: "the conversation could not be saved" }) }
     m.tell("<|im_start|>user\n", true)
     // The words come last, as when it only reads: next to the sound it copied orders instead of doing them.
     if m.live && m.hearing != 0 && job.sound.len() > 0 { m.listen(job.sound.view_of()) }
-    m.tell("${context(facts, crew, m.lang)}${job.text}", false)
+    m.tell("${context(facts, crew, routines, m.knows && d.learn.load(.Acquire), job.text, m.lang)}${job.text}", false)
     m.tell("<|im_end|>\n", true)
     let next: Option<Job> = .None
     let acted = false
@@ -509,7 +540,7 @@ priv fn Mind.answer(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, job: Job) ->
         let end = ""
         for c in calls {
             let skip = next is .Some(_) || !end.is_empty()
-            m.reply(if skip { "Not done: the user stopped before this." } else { m.perform(mut h, d, c, mut next, mut end) })
+            m.reply(if skip { "Not done: the user stopped before this." } else { m.perform(mut h, d, c, false, mut next, mut end) })
         }
         m.tell("\n[${tongue_note(m.lang)}]<|im_end|>\n", true)
         if next is .Some(_) || d.turn.load(.Acquire) != m.turn || d.quit.load(.Acquire) { break }
@@ -533,9 +564,23 @@ priv fn Mind.reply(mut m: Mind, text: str) needs { oihar.engine.Engine } {
 }
 
 /// Passes one call through the gate, and does it. `end` closes the turn with a fixed sentence.
-priv fn Mind.perform(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, c: oihar.acts.Call, mut next: Option<Job>, mut end: str) -> str needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+/// `approved`: the call is written in a routine that the person confirmed, so its search or page is theirs.
+priv fn Mind.perform(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, c: oihar.acts.Call, approved: bool, mut next: Option<Job>, mut end: str) -> str needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     let gate = oihar.acts.gate(c, m.said, m.read)
     if gate is .Never { return "Not done: Oihar has no such function." }
+    if c.name == "run_routine" {
+        let steps = match h.steps(c.arg("name")) { .Ok(v) => v.clone(), .Err(e) => { return "Not done: $e" } }
+        let out = "The routine:"
+        for s in steps {
+            let skip = next is .Some(_) || !end.is_empty() || d.turn.load(.Acquire) != m.turn
+            // Each one gets its share of what the model can read.
+            let got = oihar.acts.result(if skip { "Not done: the routine stopped before this." } else { m.perform(mut h, d, s, true, mut next, mut end) })
+            let most = 1700 / steps.len()
+            out.push("\n${s.name}: ${if got.len() > most { got[0..got.floor_char_boundary(most)].clone() } else { move got }}")
+        }
+        return out
+    }
+    if approved && (c.name == "search_web" || c.name == "open_page") { gate = .Go }
     let _ = d.signals.try_send(.Doing { name: c.name.clone() })
     let plan = match h.prepare(c, d, m.turn) {
         .Ok(p) => p,
@@ -570,6 +615,69 @@ priv fn Mind.perform(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, c: oihar.ac
     out
 }
 
+/// Writes without saying it. None when somebody started to speak.
+priv fn Mind.compose(mut m: Mind, d: Desk) -> Option<str> needs { oihar.engine.Engine } {
+    let piece: Vec<u8> = Vec.filled(256, 0u8)
+    let all = std.bytes.Bytes.new()
+    for _i in 0..900u64 {
+        if !m.live || d.turn.load(.Acquire) != m.turn || d.quit.load(.Acquire) { return .None }
+        let n = oihar.engine.Engine.think_write(m.brain, mut piece)
+        if n < 0 { return .None }
+        if n == 0 { break }
+        all.push_bytes(piece.view_of()[0..n.to_u64()])
+    }
+    .Some(std.text.from_utf8_lossy(all.view_of()))
+}
+
+/// What it does while nobody talks: reads the last conversation again to take notes, and passes them
+/// to the long-term memory. If somebody speaks it stops, and the phrases wait for the next time.
+priv fn Mind.rest(mut m: Mind, mut h: oihar.hands.Hands, d: Desk) needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    m.turn = d.turn.load(.Acquire)
+    let count: u64 = 0
+    while m.brain != 0 && h.book.pending.len() > 0 {
+        let n = h.book.batch()
+        oihar.engine.Engine.think_begin(m.brain)
+        m.live = true
+        m.tell("<|im_start|>user\n", true)
+        m.tell(h.book.question(n), false)
+        m.tell("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", true)
+        let got = m.compose(d)
+        m.live = false
+        let .Some(text) = got else { break }
+        let _ = d.signals.try_send(.Note { text: "review [${text.replace("\n", " / ")}]" })
+        count += h.book.learn(text, n)
+    }
+    let moved = h.book.tidy()
+    let stored = h.store(d, m.turn)
+    if stored > 0 { let _ = d.signals.try_send(.Note { text: "$stored documents in the knowledge base" }) }
+    if count > 0 || moved { show_memory(h, d) }
+    let _ = d.signals.try_send(.Kept { n: count })
+}
+
+priv fn show_memory(h: oihar.hands.Hands, d: Desk) needs { std.sys.Fs } {
+    let _ = d.signals.try_send(.Memory { items: h.book.items(if d.spanish.load(.Acquire) { .Es } else { .En }) })
+}
+
+/// Does what was asked for in the Memory view.
+priv fn edit(mut h: oihar.hands.Hands, d: Desk) needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let changed = false
+    while d.edits.try_recv() is .Ok(e) {
+        changed = true
+        match e {
+            .Again => {},
+            .Pin { id } => { let _ = h.book.pin(id) },
+            .Forget { id } => { let _ = h.book.forget(id) },
+            .Unlearn { name } => { let _ = h.book.drop_routine(name) },
+            .Folder { path } => {
+                h.move_to(path)
+                let n = h.store(d, d.turn.load(.Acquire))
+                let _ = d.signals.try_send(.Note { text: "folder [$path], $n documents" })
+            },
+        }
+    }
+    if changed { show_memory(h, d) }
+}
+
 @derive(Copy)
 pub struct Mode {
     /// The language model is there.
@@ -580,8 +688,15 @@ pub struct Mode {
 }
 
 pub fn mind(d: Desk, dir: str, ram_layers: i32, mode: Mode, at: oihar.hands.Places) needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let h = oihar.hands.Hands.new(at)
+    // The memory can be seen and changed with the microphone off.
+    show_memory(h, d)
     while !d.listen.load(.Acquire) {
-        if d.quit.load(.Acquire) { return }
+        if d.quit.load(.Acquire) {
+            oihar.hands.Hands.close(move h)
+            return
+        }
+        edit(mut h, d)
         oihar.engine.Engine.rest(100)
     }
     let voice: u64 = if mode.speaks { oihar.engine.Engine.voice_open(dir) } else { 0 }
@@ -590,15 +705,17 @@ pub fn mind(d: Desk, dir: str, ram_layers: i32, mode: Mode, at: oihar.hands.Plac
         oihar.engine.Engine.think_close(brain)
         brain = 0
     }
-    let m = Mind { brain, voice, knows: mode.knows, pcm: Vec.filled(44100 * 40, 0.0f32), turn: 0, lang: .Es }
-    let h = oihar.hands.Hands.new(at)
+    let m = Mind { told: Set.new(), brain, voice, knows: mode.knows, pcm: Vec.filled(44100 * 40, 0.0f32), turn: 0, lang: .Es }
+    if !h.book.see(dir) { let _ = d.signals.try_send(.Note { text: "memory.gguf is missing" }) }
     m.tune(d, dir)
     let _ = d.signals.try_send(.Mind { ready: brain != 0 })
     // It takes seconds to start: better now than with the first request.
     if brain != 0 && !h.warm() { let _ = d.signals.try_send(.Note { text: "pando is missing" }) }
     let next: Option<Job> = .None
+    let chores: u64 = 0
     while !d.quit.load(.Acquire) {
         m.tune(d, dir)
+        edit(mut h, d)
         let job = std.mem.replace(mut next, .None)
         if job is .None { job = d.jobs.try_recv().ok() }
         if job is .Some(j) {
@@ -613,11 +730,19 @@ pub fn mind(d: Desk, dir: str, ram_layers: i32, mode: Mode, at: oihar.hands.Plac
                 d.open_until.store(oihar.engine.Engine.now_ms() + OPEN_MS, .Release)
                 let _ = d.signals.try_send(.Mood { mood: .Listening })
             }
+            show_memory(h, d)
         } else {
             let until = d.open_until.load(.Acquire)
             if until != 0 && oihar.engine.Engine.now_ms() > until && !d.busy.load(.Acquire) {
                 d.open_until.store(0, .Release)
                 let _ = d.signals.try_send(.Mood { mood: .Resting })
+            }
+            let now = oihar.engine.Engine.now_ms()
+            let asked = d.review.load(.Acquire)
+            if !d.busy.load(.Acquire) && (asked || (now > d.open_until.load(.Acquire) && now > m.last + FORGET_MS && now > chores)) {
+                m.rest(mut h, d)
+                chores = oihar.engine.Engine.now_ms() + CHORES_MS
+                d.review.store(false, .Release)
             }
             oihar.engine.Engine.rest(20)
         }

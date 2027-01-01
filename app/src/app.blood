@@ -46,6 +46,10 @@ priv struct App {
     agents_at: u64 = 0
     quit: bool = false
     refused: bool = false
+    edits: Vec<oihar.model.Edit>
+    /// The program that picks a folder has to start, or is open.
+    pick: bool = false
+    picking: bool = false
 }
 
 priv const PAL: u64 = 0
@@ -252,6 +256,7 @@ priv fn App.act(mut a: App, act: oihar.model.Act, now: u64) needs { oihar.native
         .Open { tab } => {
             if a.s.tab != tab { a.s.scroll = 0.0 }
             a.s.tab = tab
+            a.s.doomed = .None
             a.agents_at = 0
             a.open_window()
         },
@@ -284,6 +289,23 @@ priv fn App.act(mut a: App, act: oihar.model.Act, now: u64) needs { oihar.native
             a.s.sound = .Off
             a.remember()
         },
+        .Learn => {
+            a.s.set.learn = !a.s.set.learn
+            a.remember()
+        },
+        .Pin { i } => {
+            a.s.doomed = .None
+            if i < a.s.memory.len() { a.edits.push(.Pin { id: a.s.memory[i].id }) }
+        },
+        .Drop { i } => {
+            // The first press asks, the second one deletes.
+            if a.s.doomed == .Some(i) && i < a.s.memory.len() {
+                a.edits.push(if a.s.memory[i].routine { .Unlearn { name: a.s.memory[i].text.clone() } } else { .Forget { id: a.s.memory[i].id } })
+                a.s.doomed = .None
+            } else { a.s.doomed = .Some(i) }
+        },
+        .Folder => { a.pick = true },
+        .OwnFolder => { a.choose("") },
         .Home => {
             a.go_home()
             a.remember()
@@ -301,6 +323,26 @@ priv fn App.act(mut a: App, act: oihar.model.Act, now: u64) needs { oihar.native
         .Quit => { a.quit = true },
     }
     a.redraw()
+}
+
+/// Changes the folder where Pando works, and with it the knowledge base.
+priv fn App.choose(mut a: App, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if a.s.set.folder == folder { return }
+    a.s.set.folder = folder.clone()
+    a.edits.push(.Folder { path: folder.clone() })
+    a.remember()
+    a.redraw()
+}
+
+/// Opens the folder picker and returns at once. The choice arrives in a file.
+priv const PICK: str = r#"command -v zenity >/dev/null || exit 1
+rm -f "$1"
+(p=$(zenity --file-selection --directory --title="$2") && printf %s "$p" > "$1.new" && mv "$1.new" "$1") </dev/null >/dev/null 2>&1 &"#
+
+priv fn pick(file: str, title: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    for x in ["-c", PICK, "sh", file.clone(), title.clone()] { std.sys.arg(mut cmd, x) }
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
 }
 
 priv fn App.slide(mut a: App, x: f64) {
@@ -507,7 +549,7 @@ pub fn run(demo: bool) -> u8 needs { oihar.engine.Engine, oihar.native.Shell, st
     let mic = std.sys.Env.var("OIHAR_MIC") ?? ""
     let speaker = std.sys.Env.var("OIHAR_SPEAKER") ?? ""
     let layers = ram_layers()
-    let at = oihar.hands.Places.find()
+    let at = oihar.hands.Places.find(oihar.settings.load().folder)
     let desk = oihar.voice.Desk.new()
     let mode = oihar.voice.Mode { think, knows: print.v.len() > 0, speaks: true }
     let code = scope {
@@ -541,7 +583,7 @@ priv fn show(demo: bool, desk: oihar.voice.Desk, ready: bool) -> u8 needs { oiha
     let set = oihar.settings.load()
     let slots: Vec<Surf> = []
     for _i in 0..4u64 { slots.push(blank() ?? { return 1 }) }
-    let a = App { sf: move slots, s: oihar.model.State.new(move set), f: move fonts, pose: oihar.creature.Pose.new(), outs: [] }
+    let a = App { sf: move slots, s: oihar.model.State.new(move set), f: move fonts, pose: oihar.creature.Pose.new(), outs: [], edits: [] }
     a.pose.still = a.s.set.calm
     a.read_outputs()
     a.x = a.s.set.x
@@ -553,6 +595,8 @@ priv fn show(demo: bool, desk: oihar.voice.Desk, ready: bool) -> u8 needs { oiha
         a.step_at = last
     }
     let glance: u64 = 0
+    let choice = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/oihar-folder"
+    let looked: u64 = 0
     // For development: it writes what is said to the terminal.
     let log = std.sys.Env.var("OIHAR_LOG") is .Some(_)
     let size = a.s.set.size
@@ -582,9 +626,31 @@ priv fn show(demo: bool, desk: oihar.voice.Desk, ready: bool) -> u8 needs { oiha
         }
         // The demonstration has the stage for itself.
         if desk.sound.load(.Acquire) != a.s.set.sound { desk.sound.store(a.s.set.sound, .Release) }
+        if desk.learn.load(.Acquire) != a.s.set.learn { desk.learn.store(a.s.set.learn, .Release) }
+        if desk.spanish.load(.Acquire) != (a.s.set.lang is .Es) {
+            desk.spanish.store(a.s.set.lang is .Es, .Release)
+            let _ = desk.edits.try_send(.Again)
+        }
+        for e in a.edits { let _ = desk.edits.try_send(e.clone()) }
+        a.edits.clear()
         let want = a.s.set.listen && a.step is .None
         if want != desk.listen.load(.Acquire) && !(a.s.ears is .NoDevice && want) { desk.listen.store(want, .Release) }
+        if a.pick {
+            a.pick = false
+            a.picking = !choice.starts_with("/oihar") && pick(choice, oihar.model.say(a.s.set.lang, "Carpeta de trabajo de Pando", "Folder where Pando works"))
+            a.s.no_picker = !a.picking
+            a.redraw()
+        }
         if now < last + pace { continue }
+        if a.picking && now >= looked + 400 {
+            looked = now
+            let got = std.sys.Fs.read_text(choice) ?? ""
+            if got.starts_with("/") {
+                a.picking = false
+                let _ = try std.sys.Fs.remove(choice)
+                a.choose(got)
+            }
+        }
 
         if a.step is .Some(i) {
             let done = false

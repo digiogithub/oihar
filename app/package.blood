@@ -16,7 +16,7 @@ Package {
     ffi: Ffi {
         symbols: ["oh_*"]
         linux: Link {
-            c_sources: ["native/shell.c", "native/protocols.c", "native/fonts.c", "native/audio.c", "native/speech.c", "native/think.c"]
+            c_sources: ["native/shell.c", "native/protocols.c", "native/fonts.c", "native/audio.c", "native/speech.c", "native/think.c", "native/embed.c"]
             include_dirs: ["native/engines/include"]
             lib_dirs: ["native/engines/lib"]
             c_flags: ["-std=gnu11", "-D_REENTRANT"]

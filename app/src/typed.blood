@@ -2,16 +2,17 @@
 ///
 /// It goes through the same mind and the same gate as the voice. Each line of the input is a phrase;
 /// `{n}` stands for the number that the confirmation shows. A line `@phrase.wav words` also gives the
-/// model the sound of that recording.
+/// model the sound of that recording. A line `{rest}` makes it take notes as if the conversation were over.
 namespace oihar.typed
 
 pub fn run() -> u8 needs { oihar.engine.Engine, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let lines = (std.sys.Stdio.read_all_bytes(1_000_000) ?? { return 1 }).to_str() ?? { return 1 }
     let dir = oihar.print.models()
     let layers = oihar.app.ram_layers()
-    let at = oihar.hands.Places.find()
+    let at = oihar.hands.Places.find(oihar.settings.load().folder)
     let desk = oihar.voice.Desk.new()
     desk.listen.store(true, .Release)
+    desk.learn.store(true, .Release)
     for l in lines.lines() { if l.starts_with("@") { desk.sound.store(true, .Release) } }
     let code: u8 = scope {
         let mind = fork { oihar.voice.mind(desk, dir, layers, oihar.voice.Mode { think: true, knows: true, speaks: false }, at) }
@@ -41,6 +42,7 @@ priv fn talk(d: oihar.voice.Desk, lines: Vec<str>) -> u8 needs { oihar.engine.En
             }
             if s is .Confirm { ask } { number = ask.number.clone() }
             if s is .Settled { number = "" }
+            if s is .Kept { .. } { free = true }
             if s is .Mood { mood } { free = mood is .Listening | .Resting }
             let _ = try std.sys.Stdio.write_out("${if sent == 0 { 0 } else { now - sent }} ms  ${oihar.model.describe(s)}\n")
         }
@@ -51,6 +53,10 @@ priv fn talk(d: oihar.voice.Desk, lines: Vec<str>) -> u8 needs { oihar.engine.En
             free = false
             sent = oihar.engine.Engine.now_ms()
             let _ = try std.sys.Stdio.write_out("\n> $text\n")
+            if text == "{rest}" {
+                d.review.store(true, .Release)
+                continue
+            }
             let sound: Vec<f32> = []
             if text.starts_with("@") {
                 let end = text.find(" ") ?? text.len()

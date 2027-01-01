@@ -92,6 +92,8 @@ images of the screen does not: do not describe planned parts as existing, in doc
 - A new tool goes in `acts.tools`, its rule in `acts.gate` (in doubt, ask) and a test of the gate in
   `logic_tests`. What was refused or failed is said with fixed sentences, not by the model.
 - Programs that outlive the question go through `hands.launch`; `run` waits for their pipes.
+- Notes come only from what the enrolled voice said. Code, not the model, checks them and works out dates.
+  `{rest}` in `oihar type` takes notes at once; give it its own `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
 - Test tools with stand-ins for `agentd` and `xdg-open` first in the `PATH`, a private compositor and
   its own session bus (`dbus-run-session`): otherwise Pando reads the owner's real windows.
 
@@ -108,7 +110,8 @@ images of the screen does not: do not describe planned parts as existing, in doc
 - `app/src/`: `app` (loop, input, surfaces), `ui` (window, bubble, confirmation card),
   `creature` (forms and moods), `draw` (painter and text), `model` (state and signals),
   `voice` (tasks `ears` and `mind`), `words` (name, language, sentences),
-  `acts` (tools, prompt, safety gate), `hands` (does what was asked: Pando, agentd, applications, facts),
+  `acts` (tools, prompt, safety gate), `hands` (does what was asked: Pando, agentd, applications, long-term memory),
+  `memory` (notes, routines and the phrases still to be read again; ADR 0004),
   `typed` (`oihar type`, the conversation from the keyboard),
   `print` (voiceprint, `enroll`, `hear`), `engine` (FFI of the voice), `settings`, `agents` (reads agentd), `story` (demonstration), `shot` (PNG captures).
 - `app/native/`: Wayland host in C, generated protocol code and embedded font. `fonts.c` comes

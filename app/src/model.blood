@@ -34,6 +34,26 @@ pub struct Ask {
     pub steps: Vec<str>
 }
 
+/// A note or a routine in the Memory view.
+pub struct Item {
+    /// 0 for a routine, which goes by its name.
+    pub id: u64
+    pub text: str
+    pub detail: str
+    pub pinned: bool = false
+    pub routine: bool = false
+}
+
+/// A change that the person makes in the Memory view. `Again` only asks for the list.
+pub enum Edit {
+    Again
+    Pin { id: u64 }
+    Forget { id: u64 }
+    Unlearn { name: str }
+    /// Where Pando works, and so which knowledge base is used. Empty: Oihar's own.
+    Folder { path: str }
+}
+
 /// One line for the development log.
 pub fn describe(s: Signal) -> str {
     match s {
@@ -51,6 +71,8 @@ pub fn describe(s: Signal) -> str {
         .Doing { name } => "doing [$name]",
         .Settled => "settled",
         .Agents { .. } => "agents",
+        .Memory { items } => "memory ${items.len()}",
+        .Kept { n } => "kept $n",
     }
 }
 
@@ -82,10 +104,14 @@ pub enum Signal {
     Mind { ready: bool }
     Sound { state: Sound }
     Agents { list: Vec<Agent> }
+    /// Everything that is remembered.
+    Memory { items: Vec<Item> }
+    /// A conversation was read again, and this many notes came out of it.
+    Kept { n: u64 }
 }
 
 @derive(Copy, Eq)
-pub enum Tab { Talk, Agents, Look }
+pub enum Tab { Talk, Agents, Memory, Look }
 
 @derive(Copy, Eq)
 pub enum Act {
@@ -99,6 +125,12 @@ pub enum Act {
     Calm
     Listen
     Sound
+    Learn
+    /// By position in the list.
+    Pin { i: u64 }
+    Drop { i: u64 }
+    Folder
+    OwnFolder
     Home
     Demo
     Cancel
@@ -117,6 +149,10 @@ pub struct Settings {
     pub listen: bool = false
     /// The model hears the phrases, besides reading them. It takes more graphics memory.
     pub sound: bool = false
+    /// It takes notes of what the person tells it, without being asked.
+    pub learn: bool = true
+    /// The folder where Pando works. Empty: one of its own.
+    pub folder: str = ""
     /// Reduced motion.
     pub calm: bool = false
     pub output: str = ""
@@ -137,6 +173,11 @@ pub struct State {
     pub hearing: str = ""
     pub agents: Vec<Agent>
     pub ask: Option<Ask> = .None
+    pub memory: Vec<Item>
+    /// The row whose delete button was pressed once.
+    pub doomed: Option<u64> = .None
+    /// The program that picks a folder is missing.
+    pub no_picker: bool = false
     /// What the bubble beside the creature says, and until when.
     pub bubble: str = ""
     pub bubble_until: u64 = 0
@@ -154,7 +195,7 @@ pub struct State {
     pub doing: str = ""
 }
 
-pub fn State.new(move set: Settings) -> State { State { set: move set, turns: [], agents: [] } }
+pub fn State.new(move set: Settings) -> State { State { set: move set, turns: [], agents: [], memory: [] } }
 
 /// Long enough to read at an easy pace.
 pub fn reading_ms(text: str) -> u64 { std.num.clamp(1600 + text.len() * 62, 2600, 12000) }
@@ -202,6 +243,16 @@ pub fn State.apply(mut s: State, move sig: Signal, now: u64) {
             if state is .Missing { s.set.sound = false }
         },
         .Agents { list } => { s.agents = move list },
+        .Memory { items } => {
+            s.memory = move items
+            s.doomed = .None
+        },
+        .Kept { n } => {
+            if n > 0 && s.bubble.is_empty() {
+                s.bubble = if n == 1 { say(s.set.lang, "He tomado una nota.", "I took a note.") } else { say(s.set.lang, "He tomado $n notas.", "I took $n notes.") }
+                s.bubble_until = now + 6000
+            }
+        },
     }
     // The transcript lives in memory only and stays short.
     if s.turns.len() > 200 { let _ = try s.turns.remove(0) }
@@ -222,6 +273,7 @@ pub fn State.tick(mut s: State, now: u64) -> bool {
 
 priv fn doing(name: str, l: Lang) -> str {
     if name == "search_web" { return say(l, "Buscando en internet…", "Searching the internet…") }
+    if name == "search_memory" { return say(l, "Haciendo memoria…", "Trying to remember…") }
     if name == "list_windows" || name == "read_window" { return say(l, "Mirando las ventanas…", "Looking at the windows…") }
     if name == "list_agents" || name == "read_messages" { return say(l, "Preguntando a agentd…", "Asking agentd…") }
     say(l, "En ello…", "On it…")

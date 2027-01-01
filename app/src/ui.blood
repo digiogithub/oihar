@@ -114,12 +114,14 @@ pub fn window(mut u: Ui, mut f: oihar.draw.Fonts, s: oihar.model.State) {
     match s.tab {
         .Talk => talk(mut u, mut f, s),
         .Agents => agents(mut u, mut f, s),
+        .Memory => memory(mut u, mut f, s),
         .Look => look(mut u, mut f, s),
     }
     let y = INSET + 16.0
     let x = INSET + SIDE + 28.0
     x += u.pill(mut f, x, y, oihar.model.say(l, "Conversación", "Conversation"), s.tab is .Talk, .Open { tab: .Talk }) + 4.0
     x += u.pill(mut f, x, y, oihar.model.say(l, "Agentes", "Agents"), s.tab is .Agents, .Open { tab: .Agents }) + 4.0
+    x += u.pill(mut f, x, y, oihar.model.say(l, "Memoria", "Memory"), s.tab is .Memory, .Open { tab: .Memory }) + 4.0
     let _ = u.pill(mut f, x, y, oihar.model.say(l, "Aspecto", "Look"), s.tab is .Look, .Open { tab: .Look })
     let cx = INSET + WIN_W - 52.0
     if u.hit(cx, y, 36.0, 36.0, 8.0, .Close) { u.c.rect(cx, y, 36.0, 36.0, 8.0, SOFT) }
@@ -255,6 +257,69 @@ priv fn agents(mut u: Ui, mut f: oihar.draw.Fonts, s: oihar.model.State) {
     if left > 0 {
         let more = oihar.model.say(l, "Y $left más. Desplázate para verlos.", "And $left more. Scroll to see them.")
         let _ = u.c.text(mut f, LEFT, INSET + WIN_H - 28.0, 14.0, .Regular, MUTE, more)
+    }
+}
+
+priv fn memory(mut u: Ui, mut f: oihar.draw.Fonts, s: oihar.model.State) {
+    let l = s.set.lang
+    let y = INSET + 116.0
+    let _ = u.c.text(mut f, LEFT, y, 30.0, .Bold, INK, oihar.model.say(l, "Lo que sé de ti", "What I know about you"))
+    y += 22.0
+    let over = u.hit(LEFT, y, WIDE, 36.0, 8.0, .Learn)
+    u.c.rect(LEFT, y + 6.0, 42.0, 24.0, 12.0, if s.set.learn { LEAF } else if over { 0xB4C6B6 } else { LINE })
+    u.c.disc(LEFT + if s.set.learn { 30.0 } else { 12.0 }, y + 18.0, 9.0, 0xFFFFFF)
+    let _ = u.c.text(mut f, LEFT + 54.0, y + 23.5, 15.0, .Regular, INK, if s.set.learn { oihar.model.say(l, "Tomo nota de lo que me cuentas, solo con tu voz", "I take notes of what you tell me, only in your voice") } else { oihar.model.say(l, "Solo guardo lo que me pides que recuerde", "I only keep what you ask me to remember") })
+    y += 52.0
+    // Which knowledge base is the long-term memory.
+    let by = INSET + WIN_H - 62.0
+    let bw = f.width(oihar.model.say(l, "Cambiar", "Change"), 15.0, .Bold) + 28.0
+    let end = LEFT + WIDE - bw
+    let _ = u.button(mut f, end, by, oihar.model.say(l, "Cambiar", "Change"), false, .Folder)
+    if !s.set.folder.is_empty() {
+        end -= f.width(oihar.model.say(l, "La mía", "My own"), 15.0, .Bold) + 36.0
+        let _ = u.button(mut f, end, by, oihar.model.say(l, "La mía", "My own"), false, .OwnFolder)
+    }
+    let _ = u.c.text(mut f, LEFT, by + 14.0, 14.0, .Bold, MUTE, oihar.model.say(l, "Memoria a largo plazo, en la base de Pando", "Long-term memory, in Pando's knowledge base"))
+    let where_ = if s.no_picker { oihar.model.say(l, "Falta zenity. Escribe pando_folder en settings.toml", "zenity is missing. Write pando_folder in settings.toml") } else if s.set.folder.is_empty() { oihar.model.say(l, "Carpeta propia y privada", "A private folder of its own") } else { s.set.folder.clone() }
+    let shown = f.fit(where_, 15.0, .Regular, end - LEFT - 16.0)
+    let _ = u.c.text(mut f, LEFT, by + 34.0, 15.0, .Regular, INK, shown)
+    if s.memory.len() == 0 {
+        let _ = u.c.text(mut f, LEFT, y + 30.0, 16.0, .Regular, MUTE, oihar.model.say(l, "Todavía nada. Prueba: «Oihar, recuerda que los viernes cojo el autobús».", "Nothing yet. Try: “Oihar, remember that I take the bus on Fridays”."))
+        return
+    }
+    let row = 60.0
+    let room: u64 = 6
+    let first = std.num.min((s.scroll / row).to_u64(), if s.memory.len() > room { s.memory.len() - room } else { 0 })
+    for k in 0..room {
+        let i = first + k
+        if i >= s.memory.len() { break }
+        let m = s.memory[i]
+        let ry = y + k.to_f64() * row
+        if m.pinned || m.routine { u.c.rect(LEFT - 16.0, ry, WIDE + 24.0, row - 6.0, 12.0, if m.routine { FRESH } else { SOFT }) }
+        let sure = s.doomed == .Some(i)
+        let drop = if sure { oihar.model.say(l, "¿Seguro?", "Sure?") } else { oihar.model.say(l, "Olvidar", "Forget") }
+        let dw = f.width(drop, 14.0, .Bold) + 20.0
+        let dx = LEFT + WIDE - dw
+        let hot = u.hit(dx, ry + 11.0, dw, 32.0, 8.0, .Drop { i })
+        if sure { u.c.rect(dx, ry + 11.0, dw, 32.0, 8.0, INK) } else if hot { u.c.rect(dx, ry + 11.0, dw, 32.0, 8.0, 0xDDEAD9) }
+        let _ = u.c.text(mut f, dx + 10.0, ry + 32.0, 14.0, .Bold, if sure { CREAM } else { MUTE }, drop)
+        let end = dx
+        if !m.routine {
+            let pin = if m.pinned { oihar.model.say(l, "Soltar", "Unpin") } else { oihar.model.say(l, "Fijar", "Pin") }
+            let pw = f.width(pin, 14.0, .Bold) + 20.0
+            end = dx - pw
+            if u.hit(end, ry + 11.0, pw, 32.0, 8.0, .Pin { i }) { u.c.rect(end, ry + 11.0, pw, 32.0, 8.0, 0xDDEAD9) }
+            let _ = u.c.text(mut f, end + 10.0, ry + 32.0, 14.0, .Bold, MUTE, pin)
+        }
+        let limit = end - LEFT - 12.0
+        let text = f.fit(m.text, 16.0, .Bold, limit)
+        let _ = u.c.text(mut f, LEFT, ry + 24.0, 16.0, .Bold, INK, text)
+        let detail = f.fit(if m.routine { oihar.model.say(l, "Rutina: ${m.detail}", "Routine: ${m.detail}") } else { m.detail.clone() }, 13.0, .Regular, limit)
+        let _ = u.c.text(mut f, LEFT, ry + 43.0, 13.0, .Regular, MUTE, detail)
+    }
+    let left = s.memory.len() - std.num.min(first + room, s.memory.len())
+    if left > 0 {
+        let _ = u.c.text(mut f, LEFT, INSET + WIN_H - 82.0, 14.0, .Regular, MUTE, oihar.model.say(l, "Y $left más. Desplázate para verlas.", "And $left more. Scroll to see them."))
     }
 }
 

@@ -16,6 +16,13 @@ priv fn sample(tab: oihar.model.Tab, lang: oihar.model.Lang) -> oihar.model.Stat
         oihar.model.Agent { name: "Translation", detail: "Reading the manual before it starts, chapter by chapter, with the notes of the previous one", work: .Busy }
         oihar.model.Agent { name: "Garden site", detail: "Published the new planting calendar", work: .Done }
     ] }, 0)
+    s.apply(.Memory { items: [
+        oihar.model.Item { id: 0, text: "Cinema mode", detail: "open Kodi · tell house “Turn off the lights”", routine: true }
+        oihar.model.Item { id: 4, text: "I am allergic to walnuts", detail: "You asked me to · 2026-11-03", pinned: true }
+        oihar.model.Item { id: 9, text: "El jueves me voy a Oporto con Irene hasta el domingo", detail: "I heard you say it · 2027-01-01 · until 2027-01-10" }
+        oihar.model.Item { id: 8, text: "My sister Nuria has her birthday on 14 March, and she would rather have a long walk than a party", detail: "I heard you say it · 2026-12-20" }
+    ] }, 0)
+    s.doomed = .Some(3)
     s
 }
 
@@ -71,7 +78,7 @@ pub fn draw(view: str, path: str, scale: f64) -> bool needs { oihar.native.Shell
         }
         return false
     }
-    let tab: oihar.model.Tab = if view == "talk" || view == "empty" { .Talk } else if view == "agents" { .Agents } else if view == "look" { .Look } else {
+    let tab: oihar.model.Tab = if view == "talk" || view == "empty" { .Talk } else if view == "agents" { .Agents } else if view == "memory" { .Memory } else if view == "look" { .Look } else {
         std.sys.Stdio.eprintln("oihar: unknown view $view")
         return false
     }

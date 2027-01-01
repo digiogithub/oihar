@@ -1,0 +1,673 @@
+/// What Oihar knows about the person: notes, routines, and the conversation that is still to be read again.
+///
+/// The files are the truth and are written at once, flushed to the disk, so a power cut loses nothing.
+/// What is in RAM is a copy with the vectors that find a note by its meaning. Pando's knowledge base
+/// gets documents made from the same notes, as the long-term memory: see docs/adr/0004-quick-memory.md.
+namespace oihar.memory
+
+@derive(std.Json)
+pub struct Note {
+    pub id: u64
+    /// fact, preference, event, or talk: what a conversation was about.
+    pub kind: str
+    /// Who or what it is about.
+    pub subject: str = ""
+    pub text: str
+    /// Days are written 2027-01-31, so that comparing the text compares the day.
+    pub said: str
+    /// Last day on which it is useful. Empty: always.
+    pub until: str = ""
+    /// The person asked for it, instead of Oihar noticing it.
+    pub asked: bool = false
+    pub pinned: bool = false
+    /// Last day on which it came up.
+    pub used: str = ""
+    /// What it said before it changed.
+    pub before: str = ""
+    /// Only in the long-term memory.
+    pub old: bool = false
+}
+
+priv struct Kept { note: Note, v: Vec<f32> }
+
+/// A document of the long-term memory, as it was last sent.
+@derive(std.Json)
+pub struct Sent {
+    /// The folder of the knowledge base. Empty: Oihar's own.
+    pub at: str = ""
+    pub path: str
+    pub sum: u64
+}
+
+pub struct Book {
+    priv dir: str
+    /// The model that makes the vectors; 0 when it is missing.
+    priv eye: u64 = 0
+    priv all: Vec<Kept>
+    /// What the person said and has not been read again yet.
+    pub pending: Vec<str>
+}
+
+pub struct Draft {
+    pub kind: str
+    pub subject: str
+    pub text: str
+    pub replaces: u64
+    /// The phrase it comes from, and its day. Dates are read there: the model may leave half of one out.
+    pub phrase: str = ""
+    pub on: i64 = 0
+}
+pub struct Routine { pub name: str, pub steps: Vec<str> }
+
+/// Notes at hand. The rest stay in the long-term memory.
+priv const ROOM: u64 = 1000
+pub const PINS: u64 = 20
+/// Notes about something else reached 0.65, and the right one went down to 0.58: see the ADR.
+priv const NEAR: f32 = 0.58f32
+/// From here up, two notes say the same thing.
+priv const SAME: f32 = 0.93f32
+/// How much of a note has to be in the words of the person.
+priv const LEARN: f64 = 0.6
+/// A note that Oihar took by itself and nobody needed in this long leaves the quick memory.
+priv const IDLE_DAYS: i64 = 90
+
+// ---- Days
+
+pub fn day(n: i64) -> str { std.text.show(std.time.civil_from_days(std.num.clamp(n, 0, 1_000_000))) }
+
+/// The number of a day written by `day`. 0 when it is not one.
+pub fn number(text: str) -> i64 {
+    let p = text.split("-")
+    if p.len() != 3 { return 0 }
+    let m = std.num.parse_i64(p[1]) ?? 0
+    let d = std.num.parse_i64(p[2]) ?? 0
+    if m < 1 || m > 12 || d < 1 || d > 31 { return 0 }
+    try { std.time.days_from_civil(std.time.date(std.num.clamp(std.num.parse_i64(p[0]) ?? 0, 0, 9999).to_i32(), std.time.Month(m.to_u8()), std.time.Day(d.to_u8()))?) } catch { _ => 0 }
+}
+
+pub fn today() -> i64 needs { std.sys.Clock } {
+    try { std.time.days_from_civil(std.time.local(std.sys.Clock.wall())?.date) } catch { _ => 0 }
+}
+
+priv const WEEK: [(str, str); 7] = [("lunes", "monday"), ("martes", "tuesday"), ("miercoles", "wednesday"), ("jueves", "thursday"), ("viernes", "friday"), ("sabado", "saturday"), ("domingo", "sunday")]
+priv const YEAR: [(str, str); 12] = [("enero", "january"), ("febrero", "february"), ("marzo", "march"), ("abril", "april"), ("mayo", "may"), ("junio", "june"), ("julio", "july"), ("agosto", "august"), ("septiembre", "september"), ("octubre", "october"), ("noviembre", "november"), ("diciembre", "december")]
+priv const COUNT: [(str, str); 10] = [("un", "a"), ("dos", "two"), ("tres", "three"), ("cuatro", "four"), ("cinco", "five"), ("seis", "six"), ("siete", "seven"), ("ocho", "eight"), ("nueve", "nine"), ("diez", "ten")]
+
+priv fn place(list: [(str, str)], w: str) -> Option<u64> {
+    for i in 0..list.len() { if list[i].0 == w || list[i].1 == w { return .Some(i) } }
+    .None
+}
+
+/// A count or the day of a month: "14", "14th", "dos", "an".
+priv fn amount(w: str) -> i64 {
+    if w == "una" || w == "an" || w == "one" { return 1 }
+    if place(COUNT, w) is .Some(i) { return i.to_i64() + 1 }
+    let b: [u8] = w
+    let end: u64 = 0
+    while end < b.len() && std.text.is_ascii_digit(b[end]) { end += 1 }
+    if end == 0 || end > 3 { return 0 }
+    std.num.parse_i64(w[0..end]) ?? 0
+}
+
+priv fn on_date(d: i64, month: u64, from: i64) -> i64 {
+    let year = std.time.civil_from_days(std.num.clamp(from, 0, 1_000_000)).year
+    for y in [year, year + 1] {
+        let n = try { std.time.days_from_civil(std.time.date(y, std.time.Month(std.num.clamp(month + 1, 1, 12).to_u8()), std.time.Day(std.num.clamp(d, 1, 31).to_u8()))?) } catch { _ => 0 }
+        if n >= from { return n }
+    }
+    0
+}
+
+/// The last day that a phrase names, counted from the day on which it was said. The model gets
+/// dates wrong, so they are worked out here. `spans`: only durations ("for a month").
+pub fn last_day(text: str, from: i64, spans: bool) -> Option<i64> {
+    let w = oihar.words.split(oihar.acts.plain(text))
+    let out: i64 = 0
+    for i in 0..w.len() {
+        let prev = if i > 0 { w[i - 1].clone() } else { "" }
+        let next = if i + 1 < w.len() { w[i + 1].clone() } else { "" }
+        let n = amount(w[i])
+        if n > 0 && !(i > 0 && prev == "hace") && !(i + 2 < w.len() && w[i + 2] == "ago") {
+            let unit: i64 = if next == "dia" || next == "dias" || next == "day" || next == "days" { 1 } else if next == "semana" || next == "semanas" || next == "week" || next == "weeks" { 7 } else if next == "mes" || next == "meses" || next == "month" || next == "months" { 31 } else if next == "ano" || next == "anos" || next == "year" || next == "years" { 366 } else { 0 }
+            if unit > 0 { out = std.num.max(out, from + n * unit) }
+        }
+        if spans { continue }
+        let base = std.num.max(out, from)
+        if w[i] == "hoy" || w[i] == "today" || w[i] == "tonight" { out = std.num.max(out, from) }
+        // "Por la mañana" is a time of the day.
+        if w[i] == "tomorrow" || (w[i] == "manana" && prev != "la") { out = std.num.max(out, from + (if prev == "pasado" || prev == "after" { 2 } else { 1 })) }
+        if w[i] == "weekend" || (w[i] == "fin" && i + 2 < w.len() && w[i + 2] == "semana") { out = std.num.max(out, from + 7) }
+        if (w[i] == "next" && next == "week") || (w[i] == "semana" && next == "que") { out = std.num.max(out, from + 13) }
+        if (w[i] == "next" && next == "month") || (w[i] == "mes" && next == "que") { out = std.num.max(out, from + 62) }
+        if place(WEEK, w[i]) is .Some(k) {
+            // 1970-01-01 was a Thursday. The day after the one already named: "Thursday until Sunday".
+            let now = (base + 3) % 7
+            let ahead = (k.to_i64() + 7 - now) % 7
+            out = std.num.max(out, base + (if ahead == 0 { 7 } else { ahead }))
+        }
+        if place(YEAR, w[i]) is .Some(k) {
+            let d = if prev == "de" && i > 1 { amount(w[i - 2]) } else { amount(next) }
+            if d == 0 && prev == "of" && i > 1 { d = amount(w[i - 2]) }
+            if d > 0 && d < 32 { out = std.num.max(out, on_date(d, k, from)) }
+        }
+    }
+    if out == 0 { .None } else { .Some(out) }
+}
+
+/// "Until Sunday" ends, even when the model does not see an event in it.
+priv fn bounded(text: str) -> bool {
+    let w = oihar.words.split(oihar.acts.plain(text))
+    w.contains("hasta") || w.contains("until")
+}
+
+// ---- What may be kept
+
+/// How much of `text` comes from `said`, from 0 to 1. Little words do not count.
+pub fn grounded(text: str, said: str) -> f64 {
+    let have = oihar.words.split(oihar.acts.plain(said))
+    let all: u64 = 0
+    let hit: u64 = 0
+    for w in oihar.words.split(oihar.acts.plain(text)) {
+        if w.len() < 4 { continue }
+        all += 1
+        for h in have {
+            if h == w || (w.len() > 4 && h.len() > 4 && h[0..4] == w[0..4]) || (w.len() > 5 && oihar.words.distance(h, w) <= 2) {
+                hit += 1
+                break
+            }
+        }
+    }
+    if all == 0 { 0.0 } else { hit.to_f64() / all.to_f64() }
+}
+
+/// Whether the person was only thinking aloud: "maybe I will buy a bicycle".
+pub fn doubt(text: str) -> bool {
+    let t = " ${oihar.acts.plain(text)} "
+    for k in [" creo que igual ", " igual me ", " igual nos ", " a lo mejor ", " quiza ", " quizas ", " tal vez ", " no se si ", " maybe ", " perhaps ", " i might ", " not sure "] { if t.contains(k) { return true } }
+    false
+}
+
+/// Whether it talks about a password or a card. `strict`: even if the secret itself is not there.
+pub fn secret(text: str, strict: bool) -> bool {
+    let about = false
+    let figures: u64 = 0
+    for w in oihar.words.split(oihar.acts.plain(text)) {
+        for k in ["contrasena", "contrasenas", "password", "passwords", "clave", "claves", "pin", "cvv", "token", "passphrase", "iban", "tarjeta"] { if w == k { about = true } }
+        let b: [u8] = w
+        for c in b { if std.text.is_ascii_digit(c) { figures += 1 } }
+    }
+    figures >= 12 || (about && (strict || figures > 0))
+}
+
+// ---- Files
+
+priv fn Book.write(b: Book, name: str, text: str) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(b.dir)?
+        oihar.engine.Engine.private(b.dir, true)
+        std.sys.Fs.write_durable("${b.dir}/$name", text, .Ordered)?
+        oihar.engine.Engine.private("${b.dir}/$name", false)
+        true
+    } catch { _ => false }
+}
+
+priv fn Book.save(b: Book) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    let out = ""
+    for k in b.all { out.push("${std.json.encode(k.note)}\n") }
+    b.write("notes.jsonl", out)
+}
+
+priv fn Book.save_pending(b: Book) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    b.write("talk", if b.pending.len() == 0 { "" } else { "${std.text.join(b.pending, "\n")}\n" })
+}
+
+priv fn lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.lines() { if !l.trim().is_empty() { out.push(l.trim().clone()) } }
+    out
+}
+
+/// Reads the memory of `home`. The vectors come later, with `see`.
+pub fn Book.open(home: str) -> Book needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } {
+    let b = Book { dir: "$home/memory", all: [], pending: [] }
+    let file = "${b.dir}/notes.jsonl"
+    let damaged = false
+    for l in lines(std.sys.Fs.read_text(file) ?? "") {
+        match try std.json.decode<Note>(l) { .Ok(n) => { b.all.push(Kept { note: n.clone(), v: [] }) }, .Err(_) => { damaged = true } }
+    }
+    // Rewriting would lose the lines that were not understood.
+    if damaged { let _ = try std.sys.Fs.copy_file(file, "$file.damaged") }
+    b.pending = lines(std.sys.Fs.read_text("${b.dir}/talk") ?? "")
+    // The list of the first versions.
+    let first = "$home/facts"
+    let facts = lines(std.sys.Fs.read_text(first) ?? "")
+    if facts.len() > 0 {
+        let now = day(today())
+        for f in facts { b.push(Note { id: b.fresh(), kind: "fact", text: f.clone(), said: now.clone(), asked: true }) }
+        if b.save() { let _ = try std.sys.Fs.remove(first) }
+    }
+    b
+}
+
+priv fn Book.fresh(b: Book) -> u64 {
+    let top: u64 = 0
+    for k in b.all { top = std.num.max(top, k.note.id) }
+    top + 1
+}
+
+priv fn Book.push(mut b: Book, move note: Note) { b.all.push(Kept { note: move note, v: [] }) }
+
+priv fn Book.vector(b: Book, text: str) -> Vec<f32> needs { oihar.engine.Engine } {
+    if b.eye == 0 { return [] }
+    let v: Vec<f32> = Vec.filled(1024, 0.0f32)
+    let n = oihar.engine.Engine.embed(b.eye, text, mut v)
+    v.truncate(if n > 0 { n.to_u64() } else { 0 })
+    v
+}
+
+/// Loads the model of the vectors and makes those that are missing. False without the model.
+pub fn Book.see(mut b: Book, models: str) -> bool needs { oihar.engine.Engine } {
+    if b.eye == 0 { b.eye = oihar.engine.Engine.embed_open(models) }
+    for i in 0..b.all.len() {
+        if b.all[i].note.old || b.all[i].v.len() > 0 { continue }
+        let v = b.vector(b.all[i].note.text)
+        b.all[i].v = move v
+    }
+    b.eye != 0
+}
+
+pub fn Book.close(move b: Book) needs { oihar.engine.Engine } { if b.eye != 0 { oihar.engine.Engine.embed_close(b.eye) } }
+
+// ---- Reading
+
+/// Live notes from the nearest to the farthest, with how near they are.
+priv fn Book.order(b: Book, text: str) -> Vec<(u64, f32)> needs { oihar.engine.Engine } {
+    let q = b.vector(text)
+    let out: Vec<(u64, f32)> = []
+    if q.len() == 0 { return move out }
+    for i in 0..b.all.len() {
+        if b.all[i].note.old || b.all[i].v.len() != q.len() { continue }
+        let s = 0.0f32
+        for j in 0..q.len() { s += q[j] * b.all[i].v[j] }
+        out.push((i, s))
+    }
+    out.sort_by({ x, y => if x.1 > y.1 { .Less } else if x.1 < y.1 { .Greater } else { .Equal } })
+    out
+}
+
+pub fn line(n: Note) -> str {
+    let end = if n.until.is_empty() { "" } else { ", until ${n.until}" }
+    "${n.text} (said ${n.said}$end)"
+}
+
+/// What goes at the start of a conversation: pinned notes and the last conversations.
+/// Without the model of the vectors nothing could be found later, so it is the newest sixty.
+pub fn Book.always(b: Book, mut told: Set<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = b.all.len()
+    for k in 0..n {
+        let x = b.all[n - 1 - k].note
+        if x.old || !(x.pinned || x.kind == "talk" || (b.eye == 0 && out.len() < 60)) { continue }
+        if told.insert(x.id) { out.push(line(x)) }
+    }
+    out
+}
+
+/// The notes that have to do with a phrase and were not told yet.
+pub fn Book.recall(mut b: Book, text: str, most: u64, mut told: Set<u64>) -> Vec<str> needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } {
+    let out: Vec<str> = []
+    let now = day(today())
+    let changed = false
+    for p in b.order(text) {
+        if out.len() == most || p.1 < NEAR { break }
+        if !told.insert(b.all[p.0].note.id) { continue }
+        out.push(line(b.all[p.0].note))
+        if b.all[p.0].note.used != now {
+            b.all[p.0].note.used = now.clone()
+            changed = true
+        }
+    }
+    if changed { let _ = b.save() }
+    out
+}
+
+// ---- Writing
+
+/// Keeps what the person just said until it is read again.
+pub fn Book.hear(mut b: Book, text: str) -> bool needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } {
+    if secret(text, true) { return true }
+    b.pending.push("${day(today())} ${text.replace("\n", " ").trim()}")
+    b.save_pending()
+}
+
+/// Forgets the first `n` phrases, which were read already.
+pub fn Book.read(mut b: Book, n: u64) needs { oihar.engine.Engine, std.sys.Fs } {
+    let rest: Vec<str> = []
+    for i in std.num.min(n, b.pending.len())..b.pending.len() { rest.push(b.pending[i].clone()) }
+    b.pending = move rest
+    let _ = b.save_pending()
+}
+
+@derive(Copy, Eq)
+pub enum Added { New, Changed, Known, Failed }
+
+/// Saves a note, or brings up to date the one that says the same or that it replaces.
+pub fn Book.add(mut b: Book, d: Draft, asked: bool) -> Added needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } {
+    let today = today()
+    let from = if d.on > 0 { d.on } else { today }
+    let now = day(from)
+    let event = d.kind == "event"
+    let end = if d.kind == "talk" { day(from + 1) } else if last_day(if d.phrase.is_empty() { d.text } else { d.phrase }, from, !event && !bounded(d.text)) is .Some(n) { day(n) } else if event { day(from + 30) } else { "" }
+    let near = b.order(d.text)
+    let hit: Option<u64> = .None
+    for k in b.all { if !k.note.old && oihar.acts.plain(k.note.text) == oihar.acts.plain(d.text) { hit = .Some(k.note.id) } }
+    if near.len() > 0 && near[0].1 >= SAME && d.kind != "talk" { hit = .Some(b.all[near[0].0].note.id) }
+    let same = hit is .Some(_)
+    if !same && d.replaces != 0 { for p in near { if b.all[p.0].note.id == d.replaces && p.1 >= NEAR { hit = .Some(d.replaces) } } }
+    if hit is .Some(id) {
+        for i in 0..b.all.len() {
+            if b.all[i].note.id != id { continue }
+            if b.all[i].note.subject.is_empty() && !d.subject.is_empty() {
+                b.all[i].note.subject = d.subject.clone()
+                b.all[i].note.kind = d.kind.clone()
+            }
+            if same {
+                // What the person asked to keep stays with their words.
+                if asked { b.all[i].note.asked = true }
+                return if b.save() { .Known } else { .Failed }
+            }
+            b.all[i].note.before = "${b.all[i].note.text} (said ${b.all[i].note.said})"
+            b.all[i].note.text = d.text.clone()
+            b.all[i].note.said = now.clone()
+            b.all[i].note.until = end.clone()
+            let v = b.vector(d.text)
+            b.all[i].v = move v
+            return if b.save() { .Changed } else { .Failed }
+        }
+    }
+    let v = b.vector(d.text)
+    b.all.push(Kept { note: Note { id: b.fresh(), kind: d.kind.clone(), subject: d.subject.clone(), text: d.text.clone(), said: now.clone(), until: move end, asked, used: day(today) }, v: move v })
+    if b.save() { .New } else {
+        let _ = b.all.pop() ?? { return .Failed }
+        .Failed
+    }
+}
+
+/// Moves to the long-term memory what expired or nobody needs. True when something moved.
+pub fn Book.tidy(mut b: Book) -> bool needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } {
+    let n = today()
+    let now = day(n)
+    let idle = day(n - IDLE_DAYS)
+    let moved = false
+    let live: u64 = 0
+    for i in 0..b.all.len() {
+        let x = b.all[i].note
+        if x.old { continue }
+        let over = !x.until.is_empty() && x.until < now
+        if over || (!x.asked && !x.pinned && x.used < idle && x.said < idle) {
+            b.all[i].note.old = true
+            b.all[i].v = []
+            moved = true
+        } else { live += 1 }
+    }
+    // The oldest first: they are in the order in which they came.
+    for i in 0..b.all.len() {
+        if live <= ROOM { break }
+        if b.all[i].note.old || b.all[i].note.pinned { continue }
+        b.all[i].note.old = true
+        b.all[i].v = []
+        live -= 1
+        moved = true
+    }
+    if moved { let _ = b.save() }
+    moved
+}
+
+/// The note that the person means, when it is clear.
+pub fn Book.find(b: Book, text: str) -> Option<Note> needs { oihar.engine.Engine } {
+    let want = oihar.acts.plain(text)
+    for k in b.all { if oihar.acts.plain(k.note.text) == want { return .Some(k.note.clone()) } }
+    let near = b.order(text)
+    if near.len() > 0 && near[0].1 >= 0.7f32 { return .Some(b.all[near[0].0].note.clone()) }
+    for k in b.all { if oihar.hands.likeness(oihar.acts.plain(k.note.text), want) < 9 { return .Some(k.note.clone()) } }
+    .None
+}
+
+/// Deletes a note, and the phrases from which it would come back.
+pub fn Book.forget(mut b: Book, id: u64) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    let text = ""
+    for k in b.all { if k.note.id == id { text = k.note.text.clone() } }
+    if text.is_empty() { return false }
+    b.all.retain({ k => k.note.id != id })
+    let n = b.pending.len()
+    b.pending.retain({ p => grounded(text, p) < LEARN })
+    let clean = n == b.pending.len() || b.save_pending()
+    b.save() && clean
+}
+
+/// Pins a note, or lets it go. False when there is no room.
+pub fn Book.pin(mut b: Book, id: u64) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    let pins: u64 = 0
+    for k in b.all { if k.note.pinned && !k.note.old { pins += 1 } }
+    for i in 0..b.all.len() {
+        if b.all[i].note.id != id { continue }
+        if !b.all[i].note.pinned && pins >= PINS { return false }
+        b.all[i].note.pinned = !b.all[i].note.pinned
+        return b.save()
+    }
+    false
+}
+
+// ---- Reading a conversation again
+
+/// How many phrases fit in one reading.
+pub fn Book.batch(b: Book) -> u64 {
+    let size: u64 = 0
+    for i in 0..b.pending.len() {
+        size += b.pending[i].len()
+        if size > 8000 { return std.num.max(i, 1) }
+    }
+    b.pending.len()
+}
+
+/// What the model is asked when a conversation is over.
+pub fn Book.question(b: Book, n: u64) -> str needs { oihar.engine.Engine } {
+    let out = "Do not call any function. These are phrases that the user said to you, with the day:\n"
+    let seen: Set<u64> = Set.new()
+    let near: Vec<str> = []
+    for i in 0..n {
+        out.push("- ${b.pending[i]}\n")
+        for p in b.order(b.pending[i]) {
+            if p.1 < NEAR || near.len() >= 12 { break }
+            let x = b.all[p.0].note
+            if x.kind != "talk" && seen.insert(x.id) { near.push("${x.id}: ${x.text}") }
+        }
+    }
+    if near.len() > 0 { out.push("\nAlready saved, each with its number:\n${std.text.join(near, "\n")}\n") }
+    out.push("\nWrite what is worth remembering about the user another day: facts about them, their people, things, work, habits and plans. One line for each, in the language in which they said it:\nKIND | SUBJECT | SENTENCE | NUMBER\nKIND is fact, preference or event; event is something that happens on a date. SUBJECT is who or what it is about, in one or two words. SENTENCE is complete, is understood alone, uses the words of the user and adds nothing. NUMBER is that of the saved sentence that is no longer true because of this one, or 0.\nLeave out questions, orders, jokes, small talk, doubts, passwords, what is saved already, and what they asked you to forget.\nEnd with one line that names the subjects of the conversation, in the language that the user spoke most. For: they asked about the weather and said that they travel, write: talk | talk | Hablamos del tiempo y de su viaje a Lugo | 0\nWrite nothing else.")
+    out
+}
+
+/// Reads the lines that the model wrote.
+pub fn drafts(text: str) -> Vec<Draft> {
+    let out: Vec<Draft> = []
+    for l in text.lines() {
+        let p = l.trim().split("|")
+        if p.len() != 4 { continue }
+        let kind = p[0].trim().lower()
+        if !(kind == "fact" || kind == "preference" || kind == "event" || kind == "talk") { continue }
+        let t = p[2].trim().clone()
+        if t.len() < 8 || t.len() > 300 || t.contains("<") { continue }
+        out.push(Draft { kind: move kind, subject: p[1].trim().lower(), text: move t, replaces: std.num.parse_u64(p[3].trim()) ?? 0 })
+    }
+    out
+}
+
+/// Saves what the model found in the first `n` phrases. Returns how many notes are new or changed.
+pub fn Book.learn(mut b: Book, text: str, n: u64) -> u64 needs { oihar.engine.Engine, std.sys.Clock, std.sys.Fs } {
+    let said = ""
+    for i in 0..n { said.push(" ${b.pending[i]}") }
+    let count: u64 = 0
+    for found in drafts(text) {
+        let d = found.clone()
+        if secret(d.text, true) { continue }
+        // The summary is in the words of the model.
+        if d.kind == "talk" {
+            let _ = b.add(Draft { kind: "talk", subject: "talk", text: d.text.clone(), replaces: 0 }, false)
+            continue
+        }
+        if grounded(d.text, said) < LEARN || doubt(d.text) { continue }
+        let best = 0.0
+        for i in 0..n {
+            let fit = grounded(d.text, b.pending[i])
+            if fit > best {
+                best = fit
+                let p = b.pending[i]
+                d.on = number(p[0..p.find(" ") ?? 0])
+                d.phrase = p[(p.find(" ") ?? 0)..p.len()].clone()
+            }
+        }
+        if b.add(d, false) is .New | .Changed { count += 1 }
+    }
+    b.read(n)
+    count
+}
+
+// ---- Long-term memory
+
+/// A name for a file: letters and digits of the alphabet, and dashes.
+pub fn slug(text: str) -> str {
+    let out = ""
+    let b: [u8] = oihar.acts.plain(text)
+    for c in b {
+        if (c >= 97 && c <= 122) || std.text.is_ascii_digit(c) { out.push_byte(c) } else if c == 32 && !out.is_empty() { out.push_byte('-') }
+        if out.len() >= 48 { break }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+/// The documents for the knowledge base, one for each subject. They are always made from the notes,
+/// so what is forgotten here goes away there.
+pub fn Book.documents(b: Book) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let at: Map<str, u64> = Map.new()
+    for k in b.all {
+        let n = k.note
+        let name = if n.kind == "talk" { "talks-${n.said[0..std.num.min(7, n.said.len())]}" } else { slug(n.subject) }
+        if name.is_empty() { name = "general" }
+        let path = "oihar/$name.md"
+        let i = at.get(path) ?? out.len()
+        if i == out.len() {
+            at.insert(path.clone(), i)
+            out.push((move path, "# ${if n.kind == "talk" { "Conversations" } else if n.subject.is_empty() { "General" } else { n.subject.clone() }}\n\n"))
+        }
+        out[i].1.push("- ${line(n)}${if n.before.is_empty() { "" } else { ". Before: ${n.before}" }}\n")
+    }
+    out
+}
+
+priv fn sum(text: str) -> u64 {
+    let h: u64 = 7
+    let b: [u8] = text
+    for c in b { h = (h * 257 + c.to_u64()) % 1_000_000_000_039 }
+    h
+}
+
+/// What was sent, and where.
+pub fn Book.sent(b: Book) -> Vec<Sent> needs { std.sys.Fs } {
+    let out: Vec<Sent> = []
+    for l in lines(std.sys.Fs.read_text("${b.dir}/sent.jsonl") ?? "") { if (try std.json.decode<Sent>(l)) is .Ok(s) { out.push(s.clone()) } }
+    out
+}
+
+/// What the knowledge base lacks: documents to write, and paths to delete.
+pub fn Book.owed(b: Book, at: str) -> (Vec<(str, str)>, Vec<str>) needs { std.sys.Fs } {
+    let have = b.sent()
+    have.retain({ s => s.at == at })
+    let docs = b.documents()
+    let write: Vec<(str, str)> = []
+    let drop: Vec<str> = []
+    for d in docs {
+        let fine = false
+        for s in have { if s.path == d.0 && s.sum == sum(d.1) { fine = true } }
+        if !fine { write.push((d.0.clone(), d.1.clone())) }
+    }
+    for s in have {
+        let alive = false
+        for d in docs { if d.0 == s.path { alive = true } }
+        if !alive { drop.push(s.path.clone()) }
+    }
+    (move write, move drop)
+}
+
+/// Notes that a document is in the knowledge base with this text, or is no longer there.
+pub fn Book.settled(b: Book, at: str, path: str, text: Option<str>) needs { oihar.engine.Engine, std.sys.Fs } {
+    let have = b.sent()
+    have.retain({ s => s.at != at || s.path != path })
+    if text is .Some(t) { have.push(Sent { at: at.clone(), path: path.clone(), sum: sum(t) }) }
+    let out = ""
+    for s in have { out.push("${std.json.encode(s)}\n") }
+    let _ = b.write("sent.jsonl", out)
+}
+
+// ---- Routines
+
+/// A routine as a skill file: `open_app | Kodi` is a call with its values in order.
+pub fn skill(r: Routine) -> str {
+    let out = "---\nname: ${slug(r.name)}\ndescription: ${std.json.encode("Routine of the user: ${r.name}")}\n---\n\n# ${r.name}\n\n"
+    for i in 0..r.steps.len() { out.push("${i + 1}. `${r.steps[i]}`\n") }
+    out
+}
+
+pub fn read_skill(text: str) -> Option<Routine> {
+    let r = Routine { name: "", steps: [] }
+    for l in text.lines() {
+        if l.starts_with("# ") && r.name.is_empty() { r.name = l[2..l.len()].trim().clone() }
+        let a = l.find(". `") ?? { continue }
+        if a > 2 || !l.trim().ends_with("`") { continue }
+        let t = l.trim()
+        if t.len() > a + 4 { r.steps.push(t[a + 3..t.len() - 1].clone()) }
+    }
+    if r.name.is_empty() || r.steps.len() == 0 { .None } else { .Some(move r) }
+}
+
+pub fn Book.routines(b: Book) -> Vec<Routine> needs { std.sys.Fs } {
+    let out: Vec<Routine> = []
+    for e in std.sys.Fs.list("${b.dir}/routines") ?? { return move out } {
+        if read_skill(std.sys.Fs.read_text("${b.dir}/routines/${e.name}/SKILL.md") ?? "") is .Some(r) { out.push(r.clone()) }
+    }
+    out
+}
+
+pub fn Book.keep_routine(b: Book, r: Routine) -> bool needs { oihar.engine.Engine, std.sys.Fs } {
+    let name = slug(r.name)
+    if name.is_empty() { return false }
+    try { std.sys.Fs.make_dir_all("${b.dir}/routines/$name")? } catch { _ => { return false } }
+    b.write("routines/$name/SKILL.md", skill(r))
+}
+
+pub fn Book.drop_routine(b: Book, name: str) -> bool needs { std.sys.Fs } {
+    let s = slug(name)
+    if s.is_empty() { return false }
+    (try std.sys.Fs.remove_tree("${b.dir}/routines/$s")) is .Ok(_)
+}
+
+/// What the Memory view shows, the newest first.
+pub fn Book.items(b: Book, l: oihar.model.Lang) -> Vec<oihar.model.Item> needs { std.sys.Fs } {
+    let out: Vec<oihar.model.Item> = []
+    for r in b.routines() {
+        let what: Vec<str> = []
+        for s in r.steps { what.push(oihar.acts.step_words(s, l)) }
+        out.push(oihar.model.Item { id: 0, text: r.name.clone(), detail: std.text.join(what, " · "), routine: true })
+    }
+    let n = b.all.len()
+    for k in 0..n {
+        let x = b.all[n - 1 - k].note
+        if x.old { continue }
+        let how = if x.kind == "talk" { oihar.model.say(l, "Conversación", "Conversation") } else if x.asked { oihar.model.say(l, "Me lo pediste", "You asked me to") } else { oihar.model.say(l, "Te lo oí", "I heard you say it") }
+        let end = if x.until.is_empty() { "" } else { oihar.model.say(l, " · hasta ${x.until}", " · until ${x.until}") }
+        out.push(oihar.model.Item { id: x.id, text: x.text.clone(), detail: "$how · ${x.said}$end", pinned: x.pinned })
+    }
+    out
+}
