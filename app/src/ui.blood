@@ -304,7 +304,7 @@ priv fn memory(mut u: Ui, mut f: oihar.draw.Fonts, s: oihar.model.State) {
         if sure { u.c.rect(dx, ry + 11.0, dw, 32.0, 8.0, INK) } else if hot { u.c.rect(dx, ry + 11.0, dw, 32.0, 8.0, 0xDDEAD9) }
         let _ = u.c.text(mut f, dx + 10.0, ry + 32.0, 14.0, .Bold, if sure { CREAM } else { MUTE }, drop)
         let end = dx
-        if !m.routine {
+        if !m.routine && !m.word {
             let pin = if m.pinned { oihar.model.say(l, "Soltar", "Unpin") } else { oihar.model.say(l, "Fijar", "Pin") }
             let pw = f.width(pin, 14.0, .Bold) + 20.0
             end = dx - pw

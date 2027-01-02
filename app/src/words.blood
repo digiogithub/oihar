@@ -74,6 +74,13 @@ pub fn plausible(text: str) -> bool {
 priv const ES: [str; 38] = ["el", "la", "los", "las", "de", "que", "qué", "y", "en", "un", "una", "es", "por", "para", "con", "no", "se", "me", "te", "lo", "mi", "tu", "del", "al", "está", "hay", "abre", "cierra", "busca", "cómo", "cuál", "hola", "gracias", "sí", "espera", "borra", "pero", "más"]
 priv const EN: [str; 36] = ["the", "a", "an", "of", "to", "and", "in", "is", "it", "you", "i", "my", "me", "on", "for", "with", "what", "how", "are", "do", "will", "that", "this", "open", "close", "tell", "check", "stop", "wait", "please", "hello", "hi", "yes", "let", "be", "can"]
 
+/// Whether it is one of the words that are in half of the phrases.
+pub fn common(w: str) -> bool {
+    for k in ES { if w == k { return true } }
+    for k in EN { if w == k { return true } }
+    false
+}
+
 /// The language of a phrase; `before` decides when nothing in it does.
 pub fn tongue(text: str, before: oihar.model.Lang) -> oihar.model.Lang {
     let es: u64 = 0

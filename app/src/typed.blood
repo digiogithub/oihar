@@ -16,7 +16,7 @@ pub fn run() -> u8 needs { oihar.engine.Engine, std.sys.Clock, std.sys.Env, std.
     for l in lines.lines() { if l.starts_with("@") { desk.sound.store(true, .Release) } }
     let code: u8 = scope {
         let mind = fork { oihar.voice.mind(desk, dir, layers, oihar.voice.Mode { think: true, knows: true, speaks: false }, at) }
-        let code = talk(desk, lines.lines())
+        let code = talk(desk, lines.lines(), at.words)
         desk.quit.store(true, .Release)
         let _ = std.tasks.Task.join(move mind)
         code
@@ -25,7 +25,7 @@ pub fn run() -> u8 needs { oihar.engine.Engine, std.sys.Clock, std.sys.Env, std.
     code
 }
 
-priv fn talk(d: oihar.voice.Desk, lines: Vec<str>) -> u8 needs { oihar.engine.Engine, std.sys.Stdio } {
+priv fn talk(d: oihar.voice.Desk, lines: Vec<str>, words: str) -> u8 needs { oihar.engine.Engine, std.sys.Fs, std.sys.Stdio } {
     let ready = false
     let free = false
     let number = ""
@@ -65,6 +65,7 @@ priv fn talk(d: oihar.voice.Desk, lines: Vec<str>) -> u8 needs { oihar.engine.En
                 sound.truncate(if n > 0 { n.to_u64() } else { 0 })
                 text = text[end..text.len()].trim().clone()
             }
+            text = oihar.vocab.fix(text, oihar.vocab.load(words))
             d.busy.store(true, .Release)
             turn = d.turn.fetch_add(1, .AcqRel) + 1
             let _ = d.jobs.try_send(oihar.voice.Job { lang: oihar.words.tongue(text, .Es), text: move text, turn, sound: move sound })

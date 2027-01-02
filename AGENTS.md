@@ -111,6 +111,7 @@ images of the screen does not: do not describe planned parts as existing, in doc
   `creature` (forms and moods), `draw` (painter and text), `model` (state and signals),
   `voice` (tasks `ears` and `mind`), `words` (name, language, sentences),
   `acts` (tools, prompt, safety gate), `hands` (does what was asked: Pando, agentd, applications, long-term memory),
+  `vocab` (the names of the person, corrected in each phrase; ADR 0005),
   `memory` (notes, routines and the phrases still to be read again; ADR 0004),
   `typed` (`oihar type`, the conversation from the keyboard),
   `print` (voiceprint, `enroll`, `hear`), `engine` (FFI of the voice), `settings`, `agents` (reads agentd), `story` (demonstration), `shot` (PNG captures).

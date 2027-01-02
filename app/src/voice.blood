@@ -123,7 +123,7 @@ priv fn Tape.trim(mut t: Tape) {
     t.base += drop
 }
 
-pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print) needs { oihar.engine.Engine } {
+pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print, names: str) needs { oihar.engine.Engine, std.sys.Fs } {
     // Nothing loads, and the microphone stays closed, until the person asks to be heard.
     while !d.listen.load(.Acquire) {
         if d.quit.load(.Acquire) { return }
@@ -264,7 +264,7 @@ pub fn ears(d: Desk, dir: str, mic: str, speaker: str, print: Print) needs { oih
                 oihar.engine.Engine.hush()
                 d.busy.store(true, .Release)
             }
-            let text = oihar.words.named(t)
+            let text = oihar.vocab.fix(oihar.words.named(t), oihar.vocab.load(names))
             let _ = d.signals.try_send(.Heard { lang, text: text.clone() })
             let _ = d.jobs.try_send(Job { text: move text, lang, turn, sound: if d.sound.load(.Acquire) { move x } else { [] } })
         }
@@ -465,11 +465,12 @@ priv fn Mind.tune(mut m: Mind, d: Desk, dir: str) needs { oihar.engine.Engine } 
 priv fn tongue_note(l: oihar.model.Lang) -> str { if l is .Es { "Answer in Spanish of Spain." } else { "Answer in English." } }
 
 /// The time, the notes that have to do with the phrase and, in the first one, who can get messages and the routines.
-priv fn context(facts: Vec<str>, crew: str, routines: str, notes: bool, said: str, lang: oihar.model.Lang) -> str needs { std.sys.Clock } {
+priv fn context(facts: Vec<str>, crew: str, routines: str, doubts: Vec<(str, str)>, notes: bool, said: str, lang: oihar.model.Lang) -> str needs { std.sys.Clock } {
     let now = try { std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "It is %H:%M on %A %e %B %Y") } catch { _ => "" }
     let more = if facts.len() == 0 { "" } else { " The user told you before: ${std.text.join(facts, "; ")}." }
     if !routines.is_empty() { more.push(" Routines of the user: $routines.") }
     if !crew.is_empty() { more.push(" Agents running now: $crew.") }
+    for x in doubts { more.push(" In this phrase \"${x.0}\" may be ${x.1}, misheard: if the phrase makes more sense with that name, use it.") }
     if !notes { more.push(" Nothing that the user tells you is saved unless you call remember: never say otherwise.") }
     // Far from the question, in the instructions, the model did not follow this.
     if oihar.acts.wants_kept(said) { more.push(" The user asks you to save something: call remember.") }
@@ -510,7 +511,7 @@ priv fn Mind.answer(mut m: Mind, mut h: oihar.hands.Hands, d: Desk, job: Job) ->
     m.tell("<|im_start|>user\n", true)
     // The words come last, as when it only reads: next to the sound it copied orders instead of doing them.
     if m.live && m.hearing != 0 && job.sound.len() > 0 { m.listen(job.sound.view_of()) }
-    m.tell("${context(facts, crew, routines, m.knows && d.learn.load(.Acquire), job.text, m.lang)}${job.text}", false)
+    m.tell("${context(facts, crew, routines, oihar.vocab.doubts(job.text, h.words()), m.knows && d.learn.load(.Acquire), job.text, m.lang)}${job.text}", false)
     m.tell("<|im_end|>\n", true)
     let next: Option<Job> = .None
     let acted = false
@@ -655,7 +656,12 @@ priv fn Mind.rest(mut m: Mind, mut h: oihar.hands.Hands, d: Desk) needs { oihar.
 }
 
 priv fn show_memory(h: oihar.hands.Hands, d: Desk) needs { std.sys.Fs } {
-    let _ = d.signals.try_send(.Memory { items: h.book.items(if d.spanish.load(.Acquire) { .Es } else { .En }) })
+    let l: oihar.model.Lang = if d.spanish.load(.Acquire) { .Es } else { .En }
+    let items = h.book.items(l)
+    for w in h.words() {
+        items.push(oihar.model.Item { id: 0, text: w.name.clone(), word: true, detail: if w.heard.len() == 0 { oihar.model.say(l, "Nombre", "Name") } else { oihar.model.say(l, "Nombre · cuando oigo: ${std.text.join(w.heard, ", ")}", "Name · when I hear: ${std.text.join(w.heard, ", ")}") } })
+    }
+    let _ = d.signals.try_send(.Memory { items: move items })
 }
 
 /// Does what was asked for in the Memory view.
@@ -667,6 +673,7 @@ priv fn edit(mut h: oihar.hands.Hands, d: Desk) needs { oihar.engine.Engine, std
             .Again => {},
             .Pin { id } => { let _ = h.book.pin(id) },
             .Forget { id } => { let _ = h.book.forget(id) },
+            .Unword { name } => { let _ = h.drop_word(name) },
             .Unlearn { name } => { let _ = h.book.drop_routine(name) },
             .Folder { path } => {
                 h.move_to(path)

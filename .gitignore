@@ -24,3 +24,6 @@ node_modules/
 /app/native/engines/lib/
 /app/native/engines/include/
 /app/native/engines/work/
+
+# Data of Pando, when it works here
+/.pando/

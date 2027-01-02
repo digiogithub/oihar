@@ -21,8 +21,9 @@ pub fn tools() -> Vec<Tool> {
         tool("read_messages", "Read the messages and questions that agents sent to the user.", [])
         tool("answer_message", "Answer a message or question that an agent sent to the user.", [("number", "Number of the message, from read_messages"), ("answer", "Only the answer, with the words of the user and in the language of their phrase, without the order to send it. Add nothing")])
         tool("remember", "Save a fact that the user asks you to remember.", [("fact", "The fact")])
-        tool("forget", "Delete a fact or a routine that is saved.", [("fact", "The fact as it was saved, or the name of the routine")])
+        tool("forget", "Delete a fact, a routine or a learned name that is saved.", [("fact", "The fact as it was saved, or the name")])
         tool("search_memory", "Search the documents and notes of the user, and everything that they told you in the past. Use it when they ask about something of theirs, their projects or their work that is not in the square brackets.", [("query", "What to search")])
+        tool("learn_word", "Learn how a name is written, when the user says that you misheard or misspelled one, or spells it. For: when I write Allen de I mean agentd, write the name agentd and the heard Allen de.", [("name", "The name, written correctly. If the user spells it, join the letters"), ("heard", "The words that appeared instead of it in the phrase of the user. If you do not know them, the name again")])
         tool("save_routine", "Save a routine: several actions that the user wants to do together when they say its name. Use it when they teach you one, as in: when I say cinema mode, do this and that. It only saves it: do not do the actions.", [("name", "Short name of the routine, in the words of the user"), ("steps", "One action on each line: the name of a function of this list and its values, separated by |. For: open Kodi and search for the weather in Lugo, write two lines: open_app | Kodi, and: search_web | weather in Lugo")])
         tool("run_routine", "Do a routine that is saved. Use it when the user says the name of one.", [("name", "Name of the routine")])
     ]
@@ -165,7 +166,7 @@ pub fn gate(c: Call, said: str, read: bool) -> Gate {
     if n == "search_web" { return if !read || said_it(c.arg("query"), said) { .Go } else { .Ask } }
     if n == "remember" { return if !read || said_it(c.arg("fact"), said) { .Go } else { .Ask } }
     if n == "open_page" { return if !read || said_page(c.arg("address"), said) { .Go } else { .Ask } }
-    if n == "press" || n == "write_text" || n == "message_agent" || n == "answer_message" || n == "forget" || n == "save_routine" { return .Ask }
+    if n == "press" || n == "write_text" || n == "message_agent" || n == "answer_message" || n == "forget" || n == "save_routine" || n == "learn_word" { return .Ask }
     .Never
 }
 
@@ -173,7 +174,7 @@ pub fn gate(c: Call, said: str, read: bool) -> Gate {
 pub fn step(line: str) -> Result<Call, str> {
     let p = line.split("|")
     let name = p[0].trim().clone()
-    for bad in ["save_routine", "run_routine", "remember", "forget", "answer_message"] { if name == bad { return .Err("a routine cannot use $name.") } }
+    for bad in ["save_routine", "run_routine", "remember", "forget", "learn_word", "answer_message"] { if name == bad { return .Err("a routine cannot use $name.") } }
     for t in tools() {
         if t.name != name { continue }
         if p.len() != t.args.len() + 1 { return .Err("$name takes ${t.args.len()} values.") }

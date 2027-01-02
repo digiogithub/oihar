@@ -42,6 +42,8 @@ pub struct Item {
     pub detail: str
     pub pinned: bool = false
     pub routine: bool = false
+    /// A name and how it is heard.
+    pub word: bool = false
 }
 
 /// A change that the person makes in the Memory view. `Again` only asks for the list.
@@ -50,6 +52,7 @@ pub enum Edit {
     Pin { id: u64 }
     Forget { id: u64 }
     Unlearn { name: str }
+    Unword { name: str }
     /// Where Pando works, and so which knowledge base is used. Empty: Oihar's own.
     Folder { path: str }
 }

@@ -1,0 +1,236 @@
+/// The names of the person: how they are written, and how a recogniser hears them.
+///
+/// One line for each in `~/.config/oihar/words.txt`: `agentd = allen de, a gen d`. What comes after `=`
+/// is what the recogniser writes instead; it may be empty, because what sounds the same is found anyway.
+/// The file is read for each phrase, so a change counts at once. See docs/adr/0005-names-and-words.md.
+namespace oihar.vocab
+
+pub struct Word { pub name: str, pub heard: Vec<str> }
+
+/// Each phrase is compared with all of them.
+pub const MOST: u64 = 80
+/// Words of the recogniser that can be one name: "a gen d".
+priv const WIDE: u64 = 4
+
+pub fn file() -> str needs { std.sys.Env } {
+    if std.sys.config_dir() is .Some(dir) { std.path.join(dir, "oihar/words.txt") } else { "" }
+}
+
+priv fn compact(text: str) -> str { oihar.acts.plain(text).replace(" ", "") }
+
+/// How it sounds to somebody who reads it in Spanish or in English, more or less.
+pub fn sound(text: str) -> str {
+    let s = compact(text).replace("qu", "k").replace("ce", "se").replace("ci", "si").replace("cy", "si").replace("z", "s").replace("ll", "i").replace("c", "k").replace("q", "k").replace("h", "").replace("v", "b").replace("w", "u").replace("y", "i").replace("j", "i")
+    let out = ""
+    let b: [u8] = s
+    // Letters of other alphabets do not count.
+    for i in 0..b.len() { if b[i] < 128u8 && (i == 0 || b[i] != b[i - 1]) { out.push_byte(b[i]) } }
+    out
+}
+
+/// Words that answer a confirmation are never changed, nor what would change half of what is said.
+pub fn usable(heard: str) -> bool {
+    if compact(heard).len() < 3 || oihar.acts.has_number(heard) || oihar.acts.refuses(heard) || oihar.acts.tries(heard) || oihar.words.called(heard) { return false }
+    let w = oihar.words.split(heard)
+    if w.len() > WIDE { return false }
+    for x in w { if !oihar.words.common(x) { return true } }
+    false
+}
+
+/// A name can be written in the file when nothing in it has a meaning there.
+pub fn writable(name: str) -> bool {
+    !compact(name).is_empty() && name.len() <= 60 && !name.contains("=") && !name.contains(",") && !name.contains("#") && !name.contains("\n") && !name.contains("<")
+}
+
+pub fn parse(text: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    for l in text.lines() {
+        let t = l.trim().clone()
+        if t.is_empty() || t.starts_with("#") || out.len() == MOST { continue }
+        let at = t.find("=") ?? t.len()
+        let w = Word { name: t[0..at].trim().clone(), heard: [] }
+        if !writable(w.name) { continue }
+        let rest = if at < t.len() { t[at + 1..t.len()].clone() } else { "" }
+        for h in rest.split(",") { if usable(h) { w.heard.push(h.trim().clone()) } }
+        out.push(move w)
+    }
+    out
+}
+
+pub fn load(path: str) -> Vec<Word> needs { std.sys.Fs } { parse(std.sys.Fs.read_text(path) ?? "") }
+
+/// The file with one more name, or one more way to hear it. The rest stays as the person wrote it.
+pub fn added(text: str, name: str, heard: str) -> str {
+    let out = ""
+    let done = false
+    for l in text.lines() {
+        let at = l.find("=") ?? l.len()
+        if !done && !l.trim().starts_with("#") && compact(l[0..at]) == compact(name) {
+            done = true
+            let have = if at < l.len() { l[at + 1..l.len()].trim().clone() } else { "" }
+            let known = false
+            for h in have.split(",") { if compact(h) == compact(heard) { known = true } }
+            if !known && !heard.trim().is_empty() { have = if have.is_empty() { heard.trim().clone() } else { "$have, ${heard.trim()}" } }
+            out.push("${name.trim()} = $have\n")
+        } else { out.push("$l\n") }
+    }
+    if !done { out.push("${name.trim()} = ${heard.trim()}\n") }
+    out
+}
+
+pub fn without(text: str, name: str) -> str {
+    let out = ""
+    for l in text.lines() {
+        let at = l.find("=") ?? l.len()
+        if l.trim().starts_with("#") || compact(l[0..at]) != compact(name) { out.push("$l\n") }
+    }
+    out
+}
+
+priv fn save(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.sys.Fs.write_durable(path, text, .Ordered)?
+        true
+    } catch { _ => false }
+}
+
+pub fn teach(path: str, name: str, heard: str) -> bool needs { std.sys.Fs } { save(path, added(std.sys.Fs.read_text(path) ?? "", name, heard)) }
+
+pub fn drop(path: str, name: str) -> bool needs { std.sys.Fs } { save(path, without(std.sys.Fs.read_text(path) ?? "", name)) }
+
+/// Where each word of a phrase begins and ends.
+priv fn spans(text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    for c in text.chars() {
+        let n: u64 = if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        if !std.text.is_alphanumeric(c) {
+            if at > from { out.push((from, at)) }
+            from = at + n
+        }
+        at += n
+    }
+    if at > from { out.push((from, at)) }
+    out
+}
+
+/// A name does not go across a comma or the end of a sentence.
+priv fn joined(gap: str) -> bool {
+    for c in [",", ".", ";", ":", "?", "!", "¿", "¡", "\n"] { if gap.contains(c) { return false } }
+    true
+}
+
+priv fn capitals(text: str) -> bool {
+    let b: [u8] = text
+    for c in b { if c < 65u8 || c > 90u8 { return false } }
+    b.len() >= 5
+}
+
+/// What was heard is this name, letter by letter or as the person taught it.
+priv fn known(w: Word, part: str) -> bool {
+    let c = compact(part)
+    if c.len() >= 3 && c == compact(w.name) { return true }
+    for h in w.heard { if compact(h) == c { return true } }
+    false
+}
+
+priv fn alike(w: Word, part: str) -> bool {
+    let s = sound(w.name)
+    s.len() >= 4 && s == sound(part)
+}
+
+/// One letter away, or two in a long name. Short words are too near to each other, unless they are initials.
+priv fn near(w: Word, part: str) -> bool {
+    if capitals(part) && capitals(w.name) { return oihar.words.distance(part, w.name) <= 1 }
+    let a = sound(w.name)
+    let b = sound(part)
+    a.len() >= 8 && b.len() >= 8 && a[0..1] == b[0..1] && oihar.words.distance(a, b) <= (if a.len() >= 11 { 2 } else { 1 })
+}
+
+/// The phrase with the names written as the person writes them.
+pub fn fix(text: str, words: Vec<Word>) -> str {
+    if words.len() == 0 { return text.clone() }
+    let at = spans(text)
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < at.len() {
+        let hit: Option<(u64, str)> = .None
+        let room: u64 = 1
+        while room < WIDE && i + room < at.len() && joined(text[at[i + room - 1].1..at[i + room].0]) { room += 1 }
+        // The longest that is the same; then the shortest that sounds the same, and that is near.
+        for k in 0..3 * room {
+            let way = k / room
+            let n = if way == 0 { room - k } else { k % room + 1 }
+            let part = text[at[i].0..at[i + n - 1].1].clone()
+            if oihar.acts.has_number(part) || oihar.acts.refuses(part) { continue }
+            // In "a Nextcloud" the name is the second word alone.
+            let less = if way > 0 && n > 1 { text[at[i + 1].0..at[i + n - 1].1].clone() } else { "" }
+            for w in words {
+                let yes = if way == 0 { known(w, part) } else if way == 1 { alike(w, part) && !alike(w, less) } else { near(w, part) && !alike(w, less) && !near(w, less) && !known(w, less) }
+                if hit is .None && yes { hit = .Some((n, w.name.clone())) }
+            }
+            if hit is .Some(_) { break }
+        }
+        if hit is .Some(h) {
+            out.push(text[from..at[i].0])
+            out.push(h.1)
+            from = at[i + h.0 - 1].1
+            i += h.0
+        } else { i += 1 }
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// Words of an already corrected phrase that could be a name, but also what they say.
+pub fn doubts(text: str, words: Vec<Word>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in spans(text) {
+        let part = text[p.0..p.1].clone()
+        let b = sound(part)
+        if b.len() < 4 || oihar.words.common(part.lower()) || oihar.acts.refuses(part) || oihar.acts.has_number(part) { continue }
+        for w in words {
+            let a = sound(w.name)
+            if a.len() < 4 || a[0..1] != b[0..1] || known(w, part) { continue }
+            if oihar.words.distance(a, b) * 3 <= std.num.max(a.len(), b.len()) && out.len() < 3 { out.push((part.clone(), w.name.clone())) }
+        }
+    }
+    out
+}
+
+/// The name that the person means.
+pub fn find(words: Vec<Word>, name: str) -> Option<str> {
+    for w in words { if known(w, name) || alike(w, name) { return .Some(w.name.clone()) } }
+    .None
+}
+
+/// `oihar word`: lists, adds, forgets or tries.
+pub fn command(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let path = file()
+    if path.is_empty() { return 1 }
+    if args.len() == 0 {
+        for w in load(path) { let _ = try std.sys.Stdio.write_out("${w.name}${if w.heard.len() > 0 { " = ${std.text.join(w.heard, ", ")}" } else { "" }}\n") }
+        return 0
+    }
+    if args[0] == "--try" && args.len() == 2 {
+        let _ = try std.sys.Stdio.write_out("${fix(args[1], load(path))}\n")
+        return 0
+    }
+    if args[0] == "--forget" && args.len() == 2 { return if drop(path, args[1]) { 0 } else { 1 } }
+    if args[0].starts_with("-") || !writable(args[0]) {
+        std.sys.Stdio.eprintln("oihar: that name cannot be used")
+        return 2
+    }
+    if args.len() == 1 { return if teach(path, args[0], "") { 0 } else { 1 } }
+    for h in args[1..args.len()] {
+        if !usable(h) || h.contains(",") || h.contains("=") {
+            std.sys.Stdio.eprintln("oihar: \"$h\" cannot stand for a name: it is too short or too common, or it has a number or a word that answers a confirmation")
+            return 2
+        }
+        if !teach(path, args[0], h) { return 1 }
+    }
+    0
+}

@@ -50,6 +50,7 @@ pub fn files(names: [str], learn: bool) -> u8 needs { oihar.engine.Engine, std.s
     let pcm: Vec<f32> = Vec.filled(16000 * 60, 0.0f32)
     let face: Vec<f32> = Vec.filled(1024, 0.0f32)
     let words: Vec<u8> = Vec.filled(4096, 0u8)
+    let mine = oihar.vocab.load(oihar.vocab.file())
     let sum: Vec<f32> = []
     let used: u64 = 0
     for name in names {
@@ -98,6 +99,8 @@ pub fn files(names: [str], learn: bool) -> u8 needs { oihar.engine.Engine, std.s
         let owner = if known.v.len() == 0 { "nobody enrolled" } else if match_ >= oihar.voice.SAME { "owner" } else { "another voice" }
         let lang = if oihar.words.tongue(text, .Es) is .Es { "es" } else { "en" }
         let _ = try std.sys.Stdio.write_out("$name: $owner ${(match_ * 100.0f32).to_i64()}%, $lang${if oihar.words.called(text) { ", called" } else { "" }}: $text\n")
+        let fixed = oihar.vocab.fix(text, mine)
+        if fixed != text { let _ = try std.sys.Stdio.write_out("  with your names: $fixed\n") }
     }
     if learn {
         if used == 0 { return 1 }

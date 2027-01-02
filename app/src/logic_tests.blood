@@ -291,6 +291,34 @@ test "a routine is a list of known calls, and survives its file" {
     assert oihar.memory.slug("../Modo  Cíne!/") == "modo-cine" && oihar.memory.slug("..") == ""
 }
 
+test "names are written as the person writes them" {
+    let w = oihar.vocab.parse("# mine\nagentd = allen de, a gen d, la\nHTKPD\nHSAG =\nStarCatchers\nKubernetes\nNextcloud\n= nothing\nbad = treinta y dos, no, adelante ya")
+    assert w.len() == 7 && w[0].heard.len() == 2 && w[6].heard.len() == 0
+    for p in [
+        ("Reinicia Allende, por favor", "Reinicia agentd, por favor")
+        ("Open the Agent D repository.", "Open the agentd repository.")
+        ("¿Cómo va el proyecto HTCPD?", "¿Cómo va el proyecto HTKPD?")
+        ("Compila htkpd y dile a H S a G que pare", "Compila HTKPD y dile a HSAG que pare")
+        ("Abre Star Scatchers y mira cubernetes.", "Abre StarCatchers y mira Kubernetes.")
+        ("Dile a nexcloud que pare", "Dile a Nextcloud que pare")
+    ] { assert oihar.vocab.fix(p.0, w) == p.1 }
+    // What is not a name stays, and so do the answers to a confirmation.
+    for t in ["El agente de Pando no responde.", "Adelante, treinta y dos", "Vive en Allen, de momento", "Pon la tele", "La façade, n.º 3, вил", ""] { assert oihar.vocab.fix(t, w) == t }
+}
+
+test "a word that could be a name is only a doubt" {
+    let w = oihar.vocab.parse("Pando\nGrafana\nagentd")
+    let d = oihar.vocab.doubts("Mira en Pándolo lo de Grafaneta", w)
+    assert d.len() == 2 && d[0].0 == "Pándolo" && d[0].1 == "Pando" && d[1].1 == "Grafana"
+    assert oihar.vocab.doubts("Pando no responde mañana", w).len() == 0
+}
+
+test "the file of names keeps what the person wrote" {
+    let t = oihar.vocab.added("# mine\nHTKPD\nagentd = allen de\n", "agentd", "a gen d")
+    assert t == "# mine\nHTKPD\nagentd = allen de, a gen d\n" && oihar.vocab.added(t, "AgentD", "Allende").starts_with("# mine\nHTKPD\nAgentD = allen de, a gen d\n")
+    assert oihar.vocab.without(t, "htkpd") == "# mine\nagentd = allen de, a gen d\n"
+}
+
 /// Everything about files, without the model that makes the vectors.
 test "notes are on the disk at once, and forgetting deletes them everywhere" {
     provide { std.sys.Host } {

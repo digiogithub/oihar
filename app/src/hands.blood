@@ -15,6 +15,8 @@ pub struct Places {
     pub shares: Vec<str>
     /// Where Pando works: it decides the knowledge base. Empty: a folder of its own.
     pub folder: str
+    /// The file with the names of the person.
+    pub words: str
 }
 
 pub fn Places.find(folder: str) -> Places needs { std.sys.Env } {
@@ -24,7 +26,7 @@ pub fn Places.find(folder: str) -> Places needs { std.sys.Env } {
     let shared = std.sys.Env.var("XDG_DATA_DIRS") ?? ""
     for d in (if shared.is_empty() { "/usr/local/share:/usr/share" } else { move shared }).split(":") { if d.starts_with("/") { shares.push(d.clone()) } }
     shares.push("/var/lib/flatpak/exports/share")
-    Places { home: oihar.print.home(), shares: move shares, folder: folder.clone() }
+    Places { home: oihar.print.home(), shares: move shares, folder: folder.clone(), words: oihar.vocab.file() }
 }
 
 pub enum Plan {
@@ -44,6 +46,8 @@ pub enum Plan {
     Recall { query: str }
     Teach { routine: oihar.memory.Routine }
     Unlearn { name: str }
+    Word { name: str, heard: str }
+    Unword { name: str }
 }
 
 pub struct Window { pub app: str, pub id: str, pub name: str, pub title: str }
@@ -297,6 +301,11 @@ priv fn drop_link(move link: Link) needs { std.sys.Process } {
     let Link { child, client } = move link
     let _ = mcp.process.Child.close(move child, mut client)
 }
+
+/// The names of the person, as they are now.
+pub fn Hands.words(h: Hands) -> Vec<oihar.vocab.Word> needs { std.sys.Fs } { oihar.vocab.load(h.at.words) }
+
+pub fn Hands.drop_word(h: Hands, name: str) -> bool needs { std.sys.Fs } { oihar.vocab.drop(h.at.words, name) }
 
 /// Starts Pando ahead of need. False when it is not there.
 pub fn Hands.warm(mut h: Hands) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
@@ -595,6 +604,14 @@ pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn
         if r.steps.len() == 0 || r.steps.len() > 8 { return .Err("a routine has from one to eight actions.") }
         return .Ok(.Teach { routine: move r })
     }
+    if n == "learn_word" {
+        let name = one_line(c.arg("name"))
+        let heard = one_line(c.arg("heard")).replace(",", " ")
+        if !oihar.vocab.writable(name) { return .Err("that name cannot be written.") }
+        if oihar.acts.plain(heard) == oihar.acts.plain(name) { heard = "" }
+        if !heard.is_empty() && !oihar.vocab.usable(heard) { return .Err("\"$heard\" is too short or too common to stand for a name.") }
+        return .Ok(.Word { name: move name, heard: heard.replace("=", " ") })
+    }
     if n == "message_agent" {
         let all = match crew() { .Ok(l) => l, .Err(e) => { return .Err(e) } }
         return match find_agent(all, c.arg("agent")) { .Ok(to) => .Ok(.Send { to, text: c.arg("message") }), .Err(e) => .Err(e) }
@@ -607,6 +624,7 @@ pub fn Hands.prepare(mut h: Hands, c: oihar.acts.Call, d: oihar.voice.Desk, turn
     if n == "forget" {
         let said = c.arg("fact")
         if h.routine(said) is .Some(r) { return .Ok(.Unlearn { name: r.name.clone() }) }
+        if oihar.vocab.find(oihar.vocab.load(h.at.words), said) is .Some(w) { return .Ok(.Unword { name: w.clone() }) }
         return if h.book.find(said) is .Some(x) { .Ok(.Forget { id: x.id, fact: x.text.clone() }) } else { .Err("no saved fact is that one.") }
     }
     if n == "read_window" || n == "press" || n == "write_text" {
@@ -632,6 +650,8 @@ pub fn describe(p: Plan, l: oihar.model.Lang) -> (str, str) {
         .Remember { fact } => (oihar.model.say(l, "¿Lo guardo?", "Shall I save it?"), fact.clone()),
         .Forget { fact, .. } => (oihar.model.say(l, "¿Lo olvido?", "Shall I forget it?"), fact.clone()),
         .Unlearn { name } => (oihar.model.say(l, "¿Olvido la rutina?", "Forget the routine?"), name.clone()),
+        .Word { name, heard } => (oihar.model.say(l, "¿Lo escribo así?", "Shall I write it like this?"), if heard.is_empty() { name.clone() } else { oihar.model.say(l, "$name · cuando oiga «$heard»", "$name · when I hear “$heard”") }),
+        .Unword { name } => (oihar.model.say(l, "¿Olvido este nombre?", "Forget this name?"), name.clone()),
         .Teach { routine } => {
             let what: Vec<str> = []
             for i in 0..routine.steps.len() { what.push("${i + 1}. ${oihar.acts.step_words(routine.steps[i], l)}") }
@@ -652,6 +672,8 @@ pub fn question(p: Plan, l: oihar.model.Lang) -> str {
         .Search { query } => oihar.model.say(l, "Voy a buscar: $query", "I am about to search for: $query"),
         .Remember { fact } => oihar.model.say(l, "Voy a guardar: $fact", "I am about to save: $fact"),
         .Unlearn { name } => oihar.model.say(l, "Voy a olvidar la rutina $name", "I am about to forget the routine $name"),
+        .Word { name, .. } => oihar.model.say(l, "Voy a aprender el nombre $name. Mira cómo se escribe", "I am about to learn the name $name. Look at how it is written"),
+        .Unword { name } => oihar.model.say(l, "Voy a olvidar el nombre $name", "I am about to forget the name $name"),
         .Teach { routine } => oihar.model.say(l, "Voy a guardar la rutina ${routine.name}. Mira los pasos", "I am about to save the routine ${routine.name}. Look at its steps"),
         .Forget { fact, .. } => oihar.model.say(l, "Voy a olvidar: $fact", "I am about to forget: $fact"),
         _ => oihar.model.say(l, "Voy a hacerlo", "I am about to do it"),
@@ -733,6 +755,8 @@ pub fn Hands.act(mut h: Hands, p: Plan, d: oihar.voice.Desk, turn: u64) -> Resul
             .Ok(if near.len() == 0 && old.is_empty() { "Nothing about that is saved." } else { "Notes of the user:\n${std.text.join(near, "\n")}\n\nDocuments:\n$old" })
         },
         .Teach { routine } => if h.book.keep_routine(routine) { .Ok("Done: the routine ${routine.name} is saved. The user starts it by saying its name.") } else { .Err("it could not be saved.") },
+        .Word { name, heard } => if oihar.vocab.teach(h.at.words, name, heard) { .Ok("Done: from now on it is written $name.") } else { .Err("it could not be saved.") },
+        .Unword { name } => if oihar.vocab.drop(h.at.words, name) { .Ok("Done: the name $name is forgotten.") } else { .Err("it could not be deleted.") },
         .Unlearn { name } => if h.book.drop_routine(name) { .Ok("Done: the routine $name is forgotten.") } else { .Err("it could not be deleted.") },
     }
 }

@@ -300,7 +300,7 @@ priv fn App.act(mut a: App, act: oihar.model.Act, now: u64) needs { oihar.native
         .Drop { i } => {
             // The first press asks, the second one deletes.
             if a.s.doomed == .Some(i) && i < a.s.memory.len() {
-                a.edits.push(if a.s.memory[i].routine { .Unlearn { name: a.s.memory[i].text.clone() } } else { .Forget { id: a.s.memory[i].id } })
+                a.edits.push(if a.s.memory[i].word { .Unword { name: a.s.memory[i].text.clone() } } else if a.s.memory[i].routine { .Unlearn { name: a.s.memory[i].text.clone() } } else { .Forget { id: a.s.memory[i].id } })
                 a.s.doomed = .None
             } else { a.s.doomed = .Some(i) }
         },
@@ -553,7 +553,7 @@ pub fn run(demo: bool) -> u8 needs { oihar.engine.Engine, oihar.native.Shell, st
     let desk = oihar.voice.Desk.new()
     let mode = oihar.voice.Mode { think, knows: print.v.len() > 0, speaks: true }
     let code = scope {
-        let ears = fork { oihar.voice.ears(desk, dir, mic, speaker, print) }
+        let ears = fork { oihar.voice.ears(desk, dir, mic, speaker, print, at.words) }
         let mind = fork { oihar.voice.mind(desk, dir, layers, mode, at) }
         let code = show(demo, desk, ready)
         desk.quit.store(true, .Release)

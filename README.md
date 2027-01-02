@@ -129,6 +129,21 @@ number: say "go ahead" and the number, or press Cancel. Only the enrolled voice 
 `oihar enroll` first. `./oihar type` holds the same conversation from the keyboard, for development:
 there anybody at the keyboard can confirm.
 
+### Names
+
+A recogniser does not know the names of your projects: it writes "Allen de" for agentd. Tell Oihar once, by
+voice: "When you write Allen de I mean agentd", and confirm with the number. Or from a terminal:
+
+```sh
+oihar word agentd "allen de" "a gen d"   # a name, and what the recogniser writes instead
+oihar word Kubernetes                    # what sounds the same is corrected without more
+oihar word --try "restart allen de"      # see what it would understand
+oihar word --forget agentd
+```
+
+They are in `~/.config/oihar/words.txt`, one on each line, and a change counts from the next phrase. Names
+are corrected before anything else reads the phrase, so agents, searches and notes get them right.
+
 ### Memory
 
 Oihar takes notes of what you tell it, without being asked: it reads each conversation again when it is
